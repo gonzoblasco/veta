@@ -14,6 +14,8 @@ const ForgeScript = preload("res://scripts/forge.gd")
 const OreVeinScript = preload("res://scripts/ore_vein.gd")
 const EnemyAIScript = preload("res://scripts/enemy_ai.gd")
 const SelectionScript = preload("res://scripts/selection.gd")
+const FogScript = preload("res://scripts/fog_of_war.gd")
+const MinimapScript = preload("res://scripts/minimap.gd")
 
 const UNIT_SCENES = {
 	"explorer": preload("res://units/explorer.tscn"),
@@ -78,6 +80,8 @@ var enemy_forge
 var enemy_ai
 var selection
 var camera = null
+var fog
+var minimap
 
 var _hud_ore: Label
 var _hud_ore_rate: Label
@@ -138,6 +142,7 @@ func _ready():
 	_setup_camera()
 	_setup_enemy_ai()
 	_setup_selection()
+	_setup_fog()
 	_build_hud()
 
 	print("VETA E3 slice ready: map %.0fx%.0f, player forge %s, enemy forge %s" % [
@@ -491,6 +496,13 @@ func _setup_selection() -> void:
 	selection.camera = camera
 	add_child(selection)
 
+func _setup_fog() -> void:
+	fog = FogScript.new()
+	fog.name = "FogOfWar"
+	fog.own_team = 0
+	world.add_child(fog)
+	fog.force_update()
+
 # --- building placement ---------------------------------------------------
 
 func _on_build_pressed(p_type: int) -> void:
@@ -739,6 +751,22 @@ func _build_hud() -> void:
 		button.offset_bottom = -14.0
 		_build_buttons[p_type] = button
 		index += 1
+
+	# Minimap sits above the build bar so the catalogue keeps the full bottom
+	# edge and the panel never covers a button.
+	minimap = MinimapScript.new()
+	minimap.name = "Minimap"
+	minimap.camera = camera
+	minimap.fog = fog
+	minimap.anchor_left = 1.0
+	minimap.anchor_right = 1.0
+	minimap.anchor_top = 1.0
+	minimap.anchor_bottom = 1.0
+	minimap.offset_left = -16.0 - float(MinimapScript.SIZE)
+	minimap.offset_right = -16.0
+	minimap.offset_top = -94.0 - float(MinimapScript.SIZE)
+	minimap.offset_bottom = -94.0
+	root.add_child(minimap)
 
 	_refresh_hud()
 

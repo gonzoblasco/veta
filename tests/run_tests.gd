@@ -12,6 +12,8 @@ const ForgeScript = preload("res://scripts/forge.gd")
 const EnemyAIScript = preload("res://scripts/enemy_ai.gd")
 const CameraScript = preload("res://scripts/camera_controller.gd")
 const SelectionScript = preload("res://scripts/selection.gd")
+const FogScript = preload("res://scripts/fog_of_war.gd")
+const MinimapScript = preload("res://scripts/minimap.gd")
 const TANK_SCENE = preload("res://units/tank.tscn")
 const EXPLORER_SCENE = preload("res://units/explorer.tscn")
 const MAIN_SCENE = preload("res://scenes/main.tscn")
@@ -34,6 +36,9 @@ func _ready() -> void:
     _test_unit_pick_collision()
     _test_build_ui_placement_mode()
     _test_hud_net_rates()
+    _test_fog_reveal_states()
+    _test_fog_hides_enemies()
+    await _test_minimap()
     print("=== SUMMARY: %d passed, %d failed ===" % [_passes, _failures])
     get_tree().paused = false
     await get_tree().process_frame
@@ -393,6 +398,89 @@ func _test_hud_net_rates() -> void:
     _assert(main._hud_ore.text == "300" and main._hud_ore_rate.text == "+10.0/s", "HUD ore line shows amount and net rate")
     _assert(main._hud_energy.text == "200" and main._hud_energy_rate.text == "+5.0/s", "HUD energy line shows amount and net rate")
     _assert("OLEADA" in main._hud_wave.text, "HUD shows the wave countdown")
+    main.queue_free()
+
+# --- fog of war ----------------------------------------------------------
+
+func _test_fog_reveal_states() -> void:
+    print("-- fog of war --")
+    var fog = FogScript.new()
+    add_child(fog)
+
+    var scout = EXPLORER_SCENE.instantiate()
+    scout.team = 0
+    add_child(scout)
+    scout.global_position = Vector3(-40, 0, 0)
+
+    _assert(FogScript.GRID == 64 and is_equal_approx(FogScript.CELL_SIZE, 1.875), "fog grid is 64x64 over the 120 m map")
+    _assert(is_equal_approx(FogScript.UPDATE_HZ, 5.0), "fog recomputes vision at 5 Hz")
+    _assert(fog.get_node_or_null("FogOverlay") != null, "fog builds its world overlay")
+
+    fog.update_vision([scout], [], 0)
+    _assert(fog.is_visible_at(Vector3(-40, 0, 0)), "own unit reveals the cell it stands in")
+    _assert(fog.is_visible_at(Vector3(-33, 0, 0)), "a cell 7 m away is inside the explorer's 18 m radius")
+    _assert(not fog.is_explored_at(Vector3(20, 0, 0)), "a far cell stays unexplored")
+
+    scout.global_position = Vector3(40, 0, 0)
+    fog.update_vision([scout], [], 0)
+    _assert(fog.is_explored_at(Vector3(-40, 0, 0)) and not fog.is_visible_at(Vector3(-40, 0, 0)), "explored cells are remembered after the unit leaves")
+
+    # Free immediately: a queued-free scout would still be in the "unit" group
+    # while the next test builds its main scene.
+    scout.free()
+    fog.free()
+
+func _test_fog_hides_enemies() -> void:
+    print("-- fog hides enemies --")
+    var main = MAIN_SCENE.instantiate()
+    add_child(main)
+    main.fog.force_update()
+
+    var enemy = main.get_node_or_null("World/EnemyTank")
+    _assert(enemy != null and not enemy.visible, "enemy outside vision is hidden")
+    _assert(not main.enemy_forge.visible, "enemy forge outside vision is hidden")
+    _assert(main.player_forge.visible, "own structures are never hidden")
+
+    if enemy != null:
+        enemy.global_position = Vector3(-30, 0, 7)
+        main.fog.force_update()
+        _assert(enemy.visible, "enemy entering a visible cell becomes visible")
+
+    main.queue_free()
+
+# --- minimap --------------------------------------------------------------
+
+func _test_minimap() -> void:
+    print("-- minimap --")
+    var main = MAIN_SCENE.instantiate()
+    add_child(main)
+    await get_tree().process_frame
+    main.fog.force_update()
+
+    var mini = main.minimap
+    _assert(mini != null and is_equal_approx(mini.size.x, 220.0) and is_equal_approx(mini.size.y, 220.0), "minimap panel is 220x220")
+    if mini == null:
+        main.queue_free()
+        return
+
+    var texture: Texture2D = mini.sub_viewport.get_texture()
+    _assert(texture != null and texture.get_width() == 220 and texture.get_height() == 220, "minimap render target is a non-empty 220x220 texture")
+    _assert(mini.minimap_camera != null and mini.minimap_camera.projection == Camera3D.PROJECTION_ORTHOGONAL, "minimap uses an orthographic top-down camera")
+
+    mini.refresh_now()
+    var kinds: Array = mini.blip_kinds()
+    _assert(mini.blip_count() > 0 and kinds.has("vein") and kinds.has("forge") and kinds.has("structure") and kinds.has("unit"), "minimap draws veins, forges, structures and units")
+
+    var build_bar = main.get_node_or_null("HUD/Root/BuildBar")
+    _assert(build_bar != null and mini.position.y + mini.size.y <= build_bar.position.y, "minimap sits above the build catalogue")
+
+    var click := InputEventMouseButton.new()
+    click.button_index = MOUSE_BUTTON_LEFT
+    click.pressed = true
+    click.position = Vector2(165, 110)
+    mini._gui_input(click)
+    _assert(absf(main.camera.focus.x - 30.0) < 0.6 and absf(main.camera.focus.z) < 0.6, "minimap click moves the camera focus to that world point")
+
     main.queue_free()
 
 # --- helpers -------------------------------------------------------------

@@ -4,20 +4,27 @@ Open-source 3D real-time strategy prototype about mining the last accessible vei
 
 Built with **Godot 4.7.2**, GDScript, primitive meshes and flat-shaded materials. No external art assets.
 
-![VETA gameplay slice](docs/capturas/e3-01.png)
+![VETA gameplay slice](docs/capturas/e4-01.png)
 
 ## Status
 
-E3 vertical slice: a playable loop from first ore to a destroyed Forge.
+E4 vertical slice: a playable loop from first ore to a destroyed Forge, with the map
+under fog and a tactical minimap.
 
 - RTS camera, box selection, control groups.
 - Finite ore veins, drills, relays, refineries, solar and energy.
 - Four unit roles: explorer, tank, artillery, constructor.
 - Enemy waves, damage, death, victory and defeat.
 - Dynamic HUD with true net rates.
-- 71 headless tests.
+- Fog of war: 64x64 cell grid over the 120 m map, three states, 5 Hz update, enemy
+  units and structures hidden outside vision.
+- 220x220 minimap bottom right: own `SubViewport` render, faction blips, click to
+  move the camera focus.
+- 88 headless tests.
 
-Not in this slice: fog of war, minimap, audio, pathfinding, constructor repair, balance. The art is primitive by design: the visual direction is set, the polish is not.
+Not in this slice: audio, pathfinding, constructor repair, balance, height-based fog,
+shared ally vision. The art is primitive by design: the visual direction is set, the
+polish is not.
 
 ## Run
 
@@ -44,6 +51,7 @@ Requires Godot **4.7.2** or a compatible 4.x build.
 | Control groups | `Ctrl+1…9` assign, `1…9` recall |
 | Build | Bottom catalogue buttons |
 | Cancel build | Right click or `Esc` |
+| Focus camera | Left click on the minimap |
 
 ## Tests
 
@@ -51,7 +59,7 @@ Requires Godot **4.7.2** or a compatible 4.x build.
 godot --headless --path . --scene res://tests/run_tests.tscn
 ```
 
-Expected tail: `=== SUMMARY: 71 passed, 0 failed ===`.
+Expected tail: `=== SUMMARY: 88 passed, 0 failed ===`.
 
 ## Capture
 
@@ -59,13 +67,15 @@ Expected tail: `=== SUMMARY: 71 passed, 0 failed ===`.
 godot --path . --scene res://scenes/capture.tscn
 ```
 
-Writes `docs/capturas/e3-01.png`. Headless has no framebuffer and refuses on purpose.
+Writes `docs/capturas/e4-01.png` (1600x900) with the fog and the minimap in frame.
+Headless has no framebuffer and refuses on purpose.
 
 ## Docs
 
 - [`docs/GDD.md`](docs/GDD.md) — game design document (Spanish).
 - [`docs/BRIEF-GRAFICO.md`](docs/BRIEF-GRAFICO.md) — visual brief and references.
 - [`docs/E3-SLICE.md`](docs/E3-SLICE.md) — acceptance contract for the slice.
+- [`docs/E4-FOG-MINIMAP.md`](docs/E4-FOG-MINIMAP.md) — fog of war and minimap contract.
 - [`docs/adr/0001-motor-godot.md`](docs/adr/0001-motor-godot.md) — engine decision.
 
 ## License

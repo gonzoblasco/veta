@@ -1,15 +1,15 @@
-# VETA — corte E3 jugable
+# VETA — corte E4 jugable
 
 _[English overview](README.en.md)_
 
 Slice 3D de un RTS de máquinas pesadas: dos facciones (Helix y Óxido), economía de
-mena y energía, cuatro tipos de unidad, oleadas enemigas y victoria por demolición
-de la Forja. Todo se construye con mallas primitivas y materiales planos en código:
-no hay assets externos.
+mena y energía, cuatro tipos de unidad, oleadas enemigas, victoria por demolición
+de la Forja, niebla de guerra por celdas y minimapa táctico. Todo se construye con
+mallas primitivas y materiales planos en código: no hay assets externos.
 
 - **Motor:** Godot 4.7.2 (GDScript, sin plugins).
-- **Estado:** P0 del corte E3 completo. Deuda conocida al final.
-- **Documentos:** `docs/E3-SLICE.md` (alcance), `docs/BRIEF-GRAFICO.md` (dirección de arte).
+- **Estado:** P0 del corte E3 completo; E4 (niebla + minimapa) implementado. Deuda conocida al final.
+- **Documentos:** `docs/E3-SLICE.md` (alcance), `docs/E4-FOG-MINIMAP.md` (niebla y minimapa), `docs/BRIEF-GRAFICO.md` (dirección de arte).
 
 ## Cómo correr
 
@@ -36,6 +36,7 @@ La escena principal es `scenes/main.tscn`. Arranca con la Forja propia en
 | Grupos de control | `Ctrl+1…9` asigna, `1…9` recupera |
 | Construir | botones del catálogo inferior (Pozo, Repetidora, Refinería, Solar) |
 | Cancelar construcción | clic derecho o `Esc` |
+| Enfocar cámara | clic izquierdo en el minimapa |
 
 La cámara mantiene inclinación fija de 52° y yaw inicial de 45°: no sigue unidades
 ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
@@ -66,6 +67,18 @@ ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
 - **HUD dinámico:** mena y energía con tasa neta real (un pozo solo consume
   energía mientras extrae), selección con cantidad y HP, cuenta regresiva de
   oleada y línea de alertas. Todo vive en los bordes; el centro queda libre.
+- **Niebla de guerra** (`scripts/fog_of_war.gd`): grilla de 64×64 celdas sobre el
+  mapa de 120 m (celda de 1,875 m) con tres estados —inexplorada, explorada y
+  visible—. Radios de visión: explorador 18 m, tanque/artillería/constructor
+  12 m, estructuras 15 m, Forja 22 m. Se recalcula a 5 Hz, no cada frame. El
+  overlay es un plano texturizado sobre el terreno y bajo el HUD; las unidades y
+  estructuras enemigas se ocultan (y dejan de ser cliqueables) fuera de la
+  visión. La exploración es acumulativa: lo ya visto queda en penumbra.
+- **Minimapa** (`scripts/minimap.gd`): panel de 220×220 abajo a la derecha, sobre
+  el catálogo de construcción. Render propio con `SubViewport` y cámara
+  ortográfica cenital sobre el mismo mundo, más blips de facción para vetas,
+  Forjas, estructuras y unidades. Borde ámbar de 1 px, fondo basalto, sin glass.
+  Un clic mueve el foco de la cámara al punto correspondiente.
 
 ### Estructuras
 
@@ -83,10 +96,11 @@ ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
 timeout 60 godot --headless --path . --scene res://tests/run_tests.tscn
 ```
 
-Suite headless con 71 casos: economía, extracción y agotamiento, costos,
+Suite headless con 88 casos: economía, extracción y agotamiento, costos,
 validación de colocación, daño/muerte, victoria/derrota, oleadas, movimiento,
-cámara (clamp de zoom y foco), grupos de control, colisión pickable y tasas del
-HUD. Sale con código 0 solo si todos pasan.
+cámara (clamp de zoom y foco), grupos de control, colisión pickable, tasas del
+HUD, niebla (celdas visibles, exploradas y lejanas, enemigos ocultos) y minimapa
+(textura, blips, posición y clic). Sale con código 0 solo si todos pasan.
 
 ## Captura
 
@@ -95,19 +109,22 @@ timeout 60 godot --path . --scene res://scenes/capture.tscn
 timeout 60 godot --path . --scene res://scenes/capture.tscn --rendering-driver opengl3
 ```
 
-La escena espera unos frames, guarda `docs/capturas/e3-01.png` a 1600×900 y sale.
+La escena espera unos frames, guarda `docs/capturas/e4-01.png` a 1600×900 y sale.
 **Requiere renderer:** en `--headless` no hay framebuffer y la escena se niega a
 escribir un PNG negro (sale con código 2 y un error explícito).
 
 La captura mantiene la cámara de juego (pitch 52°, yaw 45°, FOV 35°) y baja a
 ~66 m de altura, enfocada entre la Forja y la fosa: entran la base con su
-repetidora, el escuadrón seleccionado, la veta con su pozo y el cráter. La
-cámara jugable arranca a 68 m y el jugador decide dónde mirar.
+repetidora, el escuadrón seleccionado, la veta con su pozo, el cráter, la niebla
+sobre el este sin explorar y el minimapa abajo a la derecha. La cámara jugable
+arranca a 68 m y el jugador decide dónde mirar.
 
 ## Límites conocidos
 
-- Sin niebla de guerra, minimapa, sonido ni reparación con constructor (P1).
-- Sin pathfinding: las unidades avanzan en línea recta y pueden atravesarse.
+- Sin sonido ni reparación con constructor (P1); sin pathfinding, audio, balance
+  ni niebla por altura: quedan fuera del corte E4.
+- La niebla es por celda y de un solo equipo: no hay visión compartida entre
+  aliados ni memoria de posiciones enemigas vistas.
 - La IA enemiga es un director de oleadas con economía espejo simplificada, no
   un oponente completo.
 - Un solo mapa de 120×120 m; el terreno decorativo (caminos, rocas, pretiles)

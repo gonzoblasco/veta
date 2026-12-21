@@ -1,6 +1,6 @@
 extends Node
 
-# Screenshot scene for the E3 slice.
+# Screenshot scene for the E4 slice (fog of war + minimap).
 #
 # Headless Godot has no renderer, so this scene refuses to write a PNG in that
 # mode instead of saving a black frame. Run it windowed:
@@ -8,12 +8,13 @@ extends Node
 #   godot --path . --scene res://scenes/capture.tscn
 #   godot --path . --scene res://scenes/capture.tscn --rendering-driver opengl3
 #
-# It frames the whole 1v1 map (max zoom, focus on the central pit), waits a few
-# frames for the HUD layout, saves docs/capturas/e3-01.png and quits.
+# It frames the whole 1v1 map (max zoom, focus on the central pit), forces one
+# fog pass so the unexplored east side is dark, waits a few frames for the HUD
+# layout, saves docs/capturas/e4-01.png and quits.
 
 const WINDOW_SIZE := Vector2i(1600, 900)
 const SETTLE_FRAMES := 12
-const OUTPUT_PATH := "res://docs/capturas/e3-01.png"
+const OUTPUT_PATH := "res://docs/capturas/e4-01.png"
 
 func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -42,9 +43,20 @@ func _ready() -> void:
 			squad.append(unit)
 	if main.selection != null and not squad.is_empty():
 		main.selection.select_units(squad)
+		# The HUD refresh runs on a 0.25 s timer; force it so the shot never
+		# catches the selection line one tick behind the rings.
+		main._refresh_hud()
 
 	for i in range(SETTLE_FRAMES):
 		await get_tree().process_frame
+
+	# Deterministic fog: one pass with the starting squad, so the shot always
+	# shows the three states (visible base, explored ring, unexplored east).
+	if main.fog != null:
+		main.fog.force_update()
+	if main.minimap != null:
+		main.minimap.refresh_now()
+
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
 
@@ -68,4 +80,27 @@ func _ready() -> void:
 		return
 
 	print("Screenshot saved: %s (%dx%d)" % [absolute_path, image.get_width(), image.get_height()])
+	_report_minimap(main)
 	get_tree().quit(0)
+
+# Reads the minimap render target and counts distinct colours, so the capture
+# log proves the panel is not an empty rectangle.
+func _report_minimap(main) -> void:
+	if main == null or main.minimap == null:
+		print("Minimap: missing")
+		return
+	var texture: Texture2D = main.minimap.sub_viewport.get_texture()
+	if texture == null:
+		printerr("ERROR: minimap render target has no texture")
+		return
+	var mini_image: Image = texture.get_image()
+	if mini_image == null or mini_image.is_empty():
+		printerr("ERROR: minimap render target returned no image")
+		return
+	var colors := {}
+	var step := 2
+	for y in range(0, mini_image.get_height(), step):
+		for x in range(0, mini_image.get_width(), step):
+			colors[mini_image.get_pixel(x, y).to_rgba32()] = true
+	print("Minimap: %dx%d, %d distinct colours, %d blips" % [
+		mini_image.get_width(), mini_image.get_height(), colors.size(), main.minimap.blip_count()])
