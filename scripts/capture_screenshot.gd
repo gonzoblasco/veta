@@ -35,21 +35,19 @@ func _ready() -> void:
 		cam.set_focus(Vector3(-18, 0, 3))
 		cam.apply_view()
 
-	# Real scout run: the explorer drives from the base to the pit rim and the
-	# fog is stepped along the way (0.1 s per tick, the same pass the 5 Hz timer
-	# runs in game). The revealed corridor and the explored band behind the
-	# scout are what that unit actually saw, not a painted overlay.
+	# Real scout run: the explorer drives from the base to the pit rim. Since E5
+	# the unit follows a NavigationAgent path that resolves on real server ticks,
+	# so the run advances with physics frames instead of hand-stepped ticks.
+	await get_tree().physics_frame
+	await get_tree().physics_frame
 	var scout = main.get_node_or_null("World/PlayerExplorer")
 	if scout != null:
-		scout.set_physics_process(false)
 		scout.move_to(Vector3(-10, 0, 6))
 		var guard := 0
-		while scout.has_move_target and guard < 400:
-			scout._physics_process(0.1)
-			if main.fog != null:
-				main.fog.force_update()
+		while scout.has_move_target and guard < 1200:
+			await get_tree().physics_frame
 			guard += 1
-		scout.has_move_target = false
+		print("Scout run: %d physics frames, arrived=%s" % [guard, str(not scout.has_move_target)])
 
 	# Show the starting squad selected: selection rings and the selection
 	# readout are part of the slice and should appear in the shot.

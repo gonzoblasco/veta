@@ -6,6 +6,11 @@ extends Node3D
 #
 # HUD layout keeps the centre clear: resources and alerts top-left, wave clock
 # top-right, selection and the build catalogue along the bottom edge.
+#
+# E7: this scene is the game session, not the boot screen. The shell
+# (`scenes/app.tscn`) instantiates it on Start. Esc freezes the tree behind a
+# pause layer; the end screen offers retry and main menu. Both are requests the
+# shell fulfils, so the world itself never changes scenes.
 
 const StructureScript = preload("res://scripts/structure.gd")
 const EconomyScript = preload("res://scripts/economy.gd")
@@ -17,6 +22,8 @@ const SelectionScript = preload("res://scripts/selection.gd")
 const FogScript = preload("res://scripts/fog_of_war.gd")
 const MinimapScript = preload("res://scripts/minimap.gd")
 const NavigationScript = preload("res://scripts/navigation.gd")
+const UIKit = preload("res://scripts/ui_kit.gd")
+const PauseMenuScript = preload("res://scripts/pause_menu.gd")
 
 const UNIT_SCENES = {
 	"explorer": preload("res://units/explorer.tscn"),
@@ -88,6 +95,16 @@ var navigation
 # still boots and runs silent.
 var audio = null
 
+# E7: the world scene is a game session, not the shell. Pause freezes the tree
+# and hands input to its own always-processing layer; restart and main menu are
+# requests the shell (app.gd) fulfils, so the world never owns scene changes.
+signal restart_requested
+signal menu_requested
+
+var paused: bool = false
+var retry_button: Button = null
+var menu_button: Button = null
+
 var _hud_ore: Label
 var _hud_ore_rate: Label
 var _hud_energy: Label
@@ -101,6 +118,8 @@ var _hint_panel: Panel
 var _build_buttons: Dictionary = {}
 var _hud_timer: float = 0.0
 var _game_over: bool = false
+var _hud_layer: CanvasLayer = null
+var _pause_menu = null
 
 var _placing_type: int = -1
 var _ghost: MeshInstance3D = null
@@ -631,18 +650,97 @@ func _try_place() -> void:
 		_show_hint(str(check["reason"]), 3.0)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _game_over or _placing_type < 0:
-		return
-	if event is InputEventMouseButton and event.pressed:
+	if event is InputEventMouseButton and event.pressed and not _game_over and _placing_type >= 0:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			_try_place()
 			get_viewport().set_input_as_handled()
-		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			return
+		if event.button_index == MOUSE_BUTTON_RIGHT:
 			_cancel_placement()
 			get_viewport().set_input_as_handled()
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		_cancel_placement()
+			return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		if _game_over:
+			return
+		if _placing_type >= 0:
+			# While placing, Esc cancels the placement; the second Esc pauses.
+			_cancel_placement()
+		else:
+			toggle_pause()
 		get_viewport().set_input_as_handled()
+
+# --- pause ---------------------------------------------------------------
+
+func is_hud_visible() -> bool:
+	return _hud_layer != null and _hud_layer.visible
+
+func toggle_pause() -> void:
+	if _game_over:
+		return
+	if paused:
+		resume_game()
+	else:
+		pause_game()
+
+func pause_game() -> void:
+	if paused or _game_over:
+		return
+	paused = true
+	if _placing_type >= 0:
+		_cancel_placement()
+	if selection != null:
+		selection.input_enabled = false
+	# No gameplay HUD behind a menu, only the frozen battlefield.
+	if _hud_layer != null:
+		_hud_layer.visible = false
+	if audio != null:
+		# Music ducks, every one-shot and the drill loop stop.
+		audio.set_game_paused(true)
+
+	_pause_menu = PauseMenuScript.new()
+	_pause_menu.name = "PauseMenu"
+	_pause_menu.resume_requested.connect(resume_game)
+	_pause_menu.restart_requested.connect(_request_restart)
+	_pause_menu.menu_requested.connect(_request_menu)
+	add_child(_pause_menu)
+	get_tree().paused = true
+	print("PAUSE: tree paused, world frozen")
+
+func resume_game() -> void:
+	if not paused:
+		return
+	paused = false
+	get_tree().paused = false
+	if _pause_menu != null and is_instance_valid(_pause_menu):
+		# Detach now: queue_free alone would leave the layer findable for the
+		# rest of the frame, and the pause menu is gone the moment Esc lands.
+		remove_child(_pause_menu)
+		_pause_menu.queue_free()
+	_pause_menu = null
+	if _hud_layer != null:
+		_hud_layer.visible = true
+	if selection != null:
+		selection.input_enabled = true
+	if audio != null:
+		audio.set_game_paused(false)
+
+func _request_restart() -> void:
+	_leave_menu_state()
+	restart_requested.emit()
+
+func _request_menu() -> void:
+	_leave_menu_state()
+	menu_requested.emit()
+
+func _leave_menu_state() -> void:
+	get_tree().paused = false
+	paused = false
+	if _pause_menu != null and is_instance_valid(_pause_menu):
+		# Detach now: queue_free alone would leave the layer findable for the
+		# rest of the frame, and the pause menu is gone the moment Esc lands.
+		remove_child(_pause_menu)
+		_pause_menu.queue_free()
+	_pause_menu = null
 
 # --- audio ---------------------------------------------------------------
 
@@ -774,6 +872,7 @@ func _build_hud() -> void:
 	hud.name = "HUD"
 	hud.layer = 10
 	add_child(hud)
+	_hud_layer = hud
 
 	var root := Control.new()
 	root.name = "Root"
@@ -1043,6 +1142,8 @@ func game_over(winner: int, cause: String) -> void:
 		selection.enabled = false
 	if enemy_ai != null and is_instance_valid(enemy_ai):
 		enemy_ai.enabled = false
+	if _hud_layer != null:
+		_hud_layer.visible = false
 	if audio != null:
 		audio.stop_loop()
 		audio.play_sfx("victory" if winner == 0 else "defeat")
@@ -1051,25 +1152,76 @@ func game_over(winner: int, cause: String) -> void:
 	var layer := CanvasLayer.new()
 	layer.name = "GameOver"
 	layer.layer = 100
+	# The tree is paused on this screen, so the buttons must ignore the pause.
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
 
 	var overlay := ColorRect.new()
 	overlay.name = "Overlay"
-	overlay.color = Color(0.149, 0.141, 0.122, 0.85)
+	overlay.color = Color(0.149, 0.141, 0.122, 0.88)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.add_child(overlay)
 
 	var result_label := Label.new()
 	result_label.name = "ResultLabel"
-	result_label.text = ("VICTORIA" if winner == 0 else "DERROTA") + "\n" + cause
+	result_label.text = "VICTORIA" if winner == 0 else "DERROTA"
 	result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	result_label.add_theme_font_size_override("font_size", 56)
+	result_label.add_theme_font_size_override("font_size", 64)
 	result_label.add_theme_color_override("font_color", COLOR_HELIX if winner == 0 else COLOR_DANGER)
 	result_label.add_theme_color_override("font_outline_color", COLOR_BASALT)
-	result_label.add_theme_constant_override("outline_size", 8)
+	result_label.add_theme_constant_override("outline_size", 10)
 	result_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	result_label.offset_top = -120.0
+	result_label.offset_bottom = -120.0
 	layer.add_child(result_label)
+
+	# The cause is the concrete fact, not a generic "you lost": which Forge
+	# fell and therefore what the player has to defend next time.
+	var cause_label := Label.new()
+	cause_label.name = "CauseLabel"
+	cause_label.text = cause
+	cause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cause_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cause_label.add_theme_font_size_override("font_size", 22)
+	cause_label.add_theme_color_override("font_color", COLOR_CERAMIC)
+	cause_label.add_theme_color_override("font_outline_color", COLOR_BASALT)
+	cause_label.add_theme_constant_override("outline_size", 6)
+	cause_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	cause_label.offset_top = -40.0
+	cause_label.offset_bottom = -40.0
+	layer.add_child(cause_label)
+
+	var buttons := HBoxContainer.new()
+	buttons.name = "Buttons"
+	buttons.anchor_left = 0.5
+	buttons.anchor_right = 0.5
+	buttons.anchor_top = 0.5
+	buttons.anchor_bottom = 0.5
+	buttons.offset_left = -248.0
+	buttons.offset_right = 248.0
+	buttons.offset_top = 58.0
+	buttons.offset_bottom = 110.0
+	buttons.add_theme_constant_override("separation", 16)
+	layer.add_child(buttons)
+
+	retry_button = UIKit.button("REINTENTAR", true)
+	retry_button.name = "RetryButton"
+	retry_button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	retry_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	retry_button.pressed.connect(func() -> void:
+		UIKit.tick()
+		_request_restart())
+	buttons.add_child(retry_button)
+
+	menu_button = UIKit.button("MENU PRINCIPAL", false)
+	menu_button.name = "MenuButton"
+	menu_button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_button.pressed.connect(func() -> void:
+		UIKit.tick()
+		_request_menu())
+	buttons.add_child(menu_button)
 
 	get_tree().paused = true
 	print("GAME OVER: winner=%d cause=%s" % [winner, cause])

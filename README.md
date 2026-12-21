@@ -1,15 +1,21 @@
-# VETA — corte E6 jugable
+# VETA — corte E7 jugable
 
 _[English overview](README.en.md)_
 
 Slice 3D de un RTS de máquinas pesadas: dos facciones (Helix y Óxido), economía de
 mena y energía, cuatro tipos de unidad, oleadas enemigas, victoria por demolición
-de la Forja, niebla de guerra por celdas y minimapa táctico. Todo se construye con
-mallas primitivas y materiales planos en código: no hay assets externos.
+de la Forja, niebla de guerra por celdas, minimapa táctico, audio sintetizado y un
+shell de juego con intro, menú, pausa y ajustes. Todo se construye con mallas
+primitivas y materiales planos en código: no hay assets externos.
 
 - **Motor:** Godot 4.7.2 (GDScript, sin plugins).
-- **Estado:** P0 del corte E3 completo; E4 (niebla + minimapa), E5 (navegación) y E6 (audio sintetizado) implementados. Deuda conocida al final.
-- **Documentos:** `docs/E3-SLICE.md` (alcance), `docs/E4-FOG-MINIMAP.md` (niebla y minimapa), `docs/E5-NAVIGATION.md` (navegación), `docs/E6-AUDIO.md` (audio), `docs/BRIEF-GRAFICO.md` (dirección de arte).
+- **Estado:** P0 del corte E3 completo; E4 (niebla + minimapa), E5 (navegación),
+  E6 (audio sintetizado) y E7 (menú, pausa y ajustes) implementados. Deuda
+  conocida al final.
+- **Documentos:** `docs/E3-SLICE.md` (alcance), `docs/E4-FOG-MINIMAP.md` (niebla y
+  minimapa), `docs/E5-NAVIGATION.md` (navegación), `docs/E6-AUDIO.md` (audio),
+  `docs/E7-MENUS.md` (menú, pausa y ajustes), `docs/BRIEF-GRAFICO.md` (dirección
+  de arte).
 
 ## Cómo correr
 
@@ -18,8 +24,29 @@ cd projects/veta
 godot --path .
 ```
 
-La escena principal es `scenes/main.tscn`. Arranca con la Forja propia en
-`(-42, 0, 0)`, la enemiga en `(42, 0, 0)` y tres vetas por lado.
+La escena de arranque es `scenes/app.tscn`: intro con el logo VETA, menú principal
+y, recién al pulsar **Empezar**, la partida. El mundo (`scenes/main.tscn`) no se
+instancia en el menú: se genera al empezar, con la Forja propia en `(-42, 0, 0)`,
+la enemiga en `(42, 0, 0)` y tres vetas por lado.
+
+## Flujo (E7)
+
+1. **Intro:** logo VETA y “click para empezar”. El click habilita el audio;
+   también se saltea con `Esc`, `Enter` o `Espacio`.
+2. **Menú principal:** Empezar, Cómo jugar, Ajustes y Salir. `Salir` cierra la
+   aplicación solo en un build de escritorio; en el editor queda deshabilitado.
+3. **Cómo jugar:** objetivo y lista completa de controles, con volver.
+4. **Ajustes:** Master, Música y SFX de 0 a 100, mute y volver. Se aplican al
+   instante y se guardan en `user://settings.cfg`.
+5. **Partida:** el mundo se genera al pulsar Empezar. El HUD solo existe acá.
+6. **Pausa:** `Esc` congela el árbol y muestra Reanudar, Ajustes, Reiniciar y
+   Menú principal. La música se duckea 6 dB, el loop de pozo y los SFX se cortan.
+   `Esc` reanuda; dentro de Ajustes, `Esc` vuelve a la lista de pausa.
+7. **Fin:** victoria o derrota con la causa concreta y botones Reintentar y Menú
+   principal. El HUD de partida queda oculto.
+
+En menús no se simula el mundo ni se dibuja el HUD de partida: el menú principal
+no tiene mundo instanciado y la pausa detiene el árbol completo.
 
 ## Controles
 
@@ -36,9 +63,11 @@ La escena principal es `scenes/main.tscn`. Arranca con la Forja propia en
 | Grupos de control | `Ctrl+1…9` asigna, `1…9` recupera |
 | Construir | botones del catálogo inferior (Pozo, Repetidora, Refinería, Solar) |
 | Cancelar construcción | clic derecho o `Esc` |
-| Enfocar cámara | clic izquierdo en el minimapa |
+| Minimapa | clic izquierdo en el minimapa |
 | Silenciar audio | `M` (mute del bus Master) |
 | Volumen general | `+` / `-` en pasos de 10% |
+| Pausa | `Esc` |
+| Reanudar | `Esc` en pausa |
 
 La cámara mantiene inclinación fija de 52° y yaw inicial de 45°: no sigue unidades
 ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
@@ -46,6 +75,13 @@ ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
 
 ## Qué incluye el corte
 
+- **Shell de juego** (`scripts/app.gd`, `scripts/pause_menu.gd`,
+  `scripts/settings_panel.gd`, `scripts/ui_kit.gd`): intro con logo y
+  click-to-start (desbloquea el audio), menú principal, cómo jugar, ajustes y la
+  partida como pantalla separada. El mundo se instancia recién en Empezar; la
+  pausa congela el árbol y la pantalla final ofrece reintentar o volver al menú.
+  Toda la UI se arma con overrides de tema: paneles basalto, líneas ámbar de
+  1 px, sin texturas ni fuentes externas.
 - **Cámara RTS** (`scripts/camera_controller.gd`): pitch 52°, yaw 45°, paneo por
   teclado y borde, zoom con rueda, límites de mapa, giro en pasos de 90°.
 - **Selección y órdenes** (`scripts/selection.gd`): clic, caja de selección con
@@ -105,39 +141,49 @@ ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
 ## Tests
 
 ```bash
-timeout 60 godot --headless --path . --scene res://tests/run_tests.tscn
+timeout 180 godot --headless --path . --scene res://tests/run_tests.tscn
 ```
 
-Suite headless con 157 casos: economía, extracción y agotamiento, costos,
+Suite headless con 211 casos: economía, extracción y agotamiento, costos,
 validación de colocación, daño/muerte, victoria/derrota, oleadas, movimiento,
 cámara (clamp de zoom y foco), grupos de control, colisión pickable, tasas del
 HUD, niebla (celdas visibles, exploradas y lejanas, enemigos ocultos), minimapa
-(textura, blips, posición y clic) y audio (autoload, buses, diez streams PCM,
+(textura, blips, posición y clic), audio (autoload, buses, diez streams PCM,
 flags de loop, reproducción headless, mute con `M`, pasos de volumen y hooks de
-construcción, disparo, muerte, oleada y pantalla final). Sale con código 0 solo
-si todos pasan.
+construcción, disparo, muerte, oleada y pantalla final) y shell E7 (menú sin
+mundo, Empezar genera el mundo, pausa con árbol congelado y HUD oculto, ajustes
+que cambian el bus y persisten, mute que recuerda el volumen, reinicio limpio y
+pantalla final con reintentar/menú). Sale con código 0 solo si todos pasan.
 
 ## Captura
 
 ```bash
+timeout 60 godot --path . --scene res://scenes/capture_menu.tscn
 timeout 60 godot --path . --scene res://scenes/capture.tscn
 timeout 60 godot --path . --scene res://scenes/capture.tscn --rendering-driver opengl3
 ```
 
-La escena espera unos frames, guarda `docs/capturas/e4-01.png` a 1600×900 y sale.
-**Requiere renderer:** en `--headless` no hay framebuffer y la escena se niega a
-escribir un PNG negro (sale con código 2 y un error explícito).
+`capture_menu.tscn` instancia el shell real, saltea la intro como lo haría el
+primer click y guarda el menú principal en `docs/capturas/e7-menu.png` a
+1600×900. `capture.tscn` espera a que la navegación sincronice, corre al
+explorador hasta el borde de la fosa con frames reales y guarda
+`docs/capturas/e4-01.png`. **Requieren renderer:** en `--headless` no hay
+framebuffer y ambas escenas se niegan a escribir un PNG negro (salen con código
+2 y un error explícito).
 
-La captura mantiene la cámara de juego (pitch 52°, yaw 45°, FOV 35°) y baja a
-~66 m de altura, enfocada entre la Forja y la fosa: entran la base con su
+La captura de partida mantiene la cámara de juego (pitch 52°, yaw 45°, FOV 35°)
+y baja a ~66 m de altura, enfocada entre la Forja y la fosa: entran la base con su
 repetidora, el escuadrón seleccionado, la veta con su pozo, el cráter, la niebla
 sobre el este sin explorar y el minimapa abajo a la derecha. La cámara jugable
 arranca a 68 m y el jugador decide dónde mirar.
 
 ## Límites conocidos
 
-- Audio del corte E6: sin sonido posicional 3D, voces, música dinámica por capas
-  ni ajustes de audio en menú. La mezcla no está masterizada.
+- Audio: sin sonido posicional 3D, voces ni música dinámica por capas. La mezcla
+  no está masterizada. Los ajustes solo cubren Master/Música/SFX.
+- Shell E7: sin campaña, guardado de partida, opciones gráficas, remapeo de teclas
+  ni localización. El menú y la pausa no tienen navegación por teclado (salvo
+  `Esc`); `Salir` queda deshabilitado en el editor.
 - Sin reparación con constructor (P1); sin balance fino ni niebla por altura.
 - La niebla es por celda y de un solo equipo: no hay visión compartida entre
   aliados ni memoria de posiciones enemigas vistas.

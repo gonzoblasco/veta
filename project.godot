@@ -1,6 +1,12 @@
 [application]
 config_version=4
-run/main_scene="res://scenes/main.tscn"
+config/name="VETA"
+run/main_scene="res://scenes/app.tscn"
 
 [autoload]
 AudioManager="*res://scripts/audio_manager.gd"
+
+[display]
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"

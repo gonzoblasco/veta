@@ -1,6 +1,6 @@
 extends Node
 
-# Headless test suite for the VETA E3 slice.
+# Headless test suite for the VETA E3-E7 slice.
 # Run: godot --headless --path . --scene res://tests/run_tests.tscn --quit-after 5
 # Exit code is 0 only when every case passes.
 
@@ -15,16 +15,19 @@ const SelectionScript = preload("res://scripts/selection.gd")
 const FogScript = preload("res://scripts/fog_of_war.gd")
 const MinimapScript = preload("res://scripts/minimap.gd")
 const NavigationScript = preload("res://scripts/navigation.gd")
+const SettingsPanelScript = preload("res://scripts/settings_panel.gd")
+const AudioManagerScript = preload("res://scripts/audio_manager.gd")
 const TANK_SCENE = preload("res://units/tank.tscn")
 const EXPLORER_SCENE = preload("res://units/explorer.tscn")
 const MAIN_SCENE = preload("res://scenes/main.tscn")
+const APP_SCENE = preload("res://scenes/app.tscn")
 
 var _passes: int = 0
 var _failures: int = 0
 var _last_died_unit = null
 
 func _ready() -> void:
-    print("=== VETA E3 test suite ===")
+    print("=== VETA E7 test suite ===")
     _test_economy()
     _test_combat_damage_and_death()
     _test_forge_destruction_game_over()
@@ -51,6 +54,12 @@ func _ready() -> void:
     await _test_separation_same_destination()
     await _test_group_spread_destinations()
     await _test_repath_on_new_destination()
+    _test_menu_before_world()
+    await _test_start_builds_world()
+    await _test_esc_pause_and_resume()
+    await _test_settings_apply_and_persist()
+    await _test_restart_clean_game()
+    await _test_end_screen_retry_and_menu()
     print("=== SUMMARY: %d passed, %d failed ===" % [_passes, _failures])
     get_tree().paused = false
     await get_tree().process_frame
@@ -865,6 +874,163 @@ func _test_repath_on_new_destination() -> void:
     if is_instance_valid(unit):
         unit.free()
     nav.free()
+    await get_tree().process_frame
+
+# --- E7 shell: menus, pause and settings --------------------------------
+
+func _test_menu_before_world() -> void:
+    print("-- e7 menu before world --")
+    var app = APP_SCENE.instantiate()
+    add_child(app)
+    _assert(app.screen_name() == "intro", "shell boots into the intro")
+    _assert(app.intro_screen.visible and app.intro_button != null, "intro offers a click-to-start target")
+    app.dismiss_intro()
+    _assert(app.screen_name() == "menu", "dismissing the intro opens the main menu")
+    _assert(app.menu_screen.visible and not app.intro_screen.visible, "the main menu is the visible screen")
+    _assert(app.main == null and app.get_node_or_null("Main") == null, "no world exists while in the menu")
+    _assert(app.start_button != null and app.start_button.text == "EMPEZAR", "menu offers EMPEZAR")
+    _assert(app.quit_button != null, "menu offers SALIR")
+    _assert(app.quit_button.disabled == OS.has_feature("editor"), "SALIR is disabled only when running from the editor")
+    app.queue_free()
+
+func _test_start_builds_world() -> void:
+    print("-- e7 start --")
+    var app = APP_SCENE.instantiate()
+    add_child(app)
+    app.dismiss_intro()
+    app.start_game()
+    _assert(app.main != null and app.get_node_or_null("Main") == app.main, "EMPEZAR instantiates the world")
+    _assert(app.main.get_node_or_null("World") != null, "the world node is built on Start")
+    _assert(app.main.player_forge != null and app.main.enemy_forge != null, "both forges exist in the generated world")
+    _assert(not app.menu_screen.visible, "the menu hides when the game starts")
+    _assert(not get_tree().paused, "starting the game leaves the tree running")
+    _assert(app.main.is_hud_visible(), "the gameplay HUD is visible during play")
+    app.queue_free()
+    await get_tree().process_frame
+
+func _test_esc_pause_and_resume() -> void:
+    print("-- e7 pause --")
+    var app = APP_SCENE.instantiate()
+    add_child(app)
+    app.dismiss_intro()
+    app.start_game()
+    var main = app.main
+    main._sync_drill_audio()
+    var audio = _audio()
+    _assert(audio.current_loop == "drill_loop", "the drill loop runs before pause")
+
+    var esc := InputEventKey.new()
+    esc.pressed = true
+    esc.keycode = KEY_ESCAPE
+    main._unhandled_input(esc)
+    _assert(main.paused and get_tree().paused, "Esc pauses the game and freezes the tree")
+    _assert(not main.can_process(), "the world stops processing while paused")
+    _assert(not main.is_hud_visible(), "the gameplay HUD hides behind the pause menu")
+    var pause_menu = main.get_node_or_null("PauseMenu")
+    _assert(pause_menu != null, "pause shows its own layer")
+    _assert(pause_menu != null and pause_menu.can_process(), "the pause layer keeps processing while frozen")
+    _assert(audio.is_music_ducked(), "pause ducks the music bed")
+    _assert(audio.current_loop == "", "pause stops the extraction loop")
+
+    pause_menu.open_settings()
+    _assert(pause_menu.settings_panel.visible, "pause can open settings")
+    pause_menu.handle_escape()
+    _assert(not pause_menu.settings_panel.visible, "Esc in settings returns to the pause list")
+    _assert(get_tree().paused and main.paused, "backing out of settings keeps the game paused")
+
+    pause_menu.handle_escape()
+    _assert(not get_tree().paused and not main.paused, "Esc on the pause list resumes the game")
+    _assert(main.is_hud_visible(), "the HUD returns on resume")
+    _assert(main.get_node_or_null("PauseMenu") == null, "resume removes the pause layer")
+    app.queue_free()
+    await get_tree().process_frame
+
+func _test_settings_apply_and_persist() -> void:
+    print("-- e7 settings --")
+    var audio = _audio()
+    if audio == null:
+        _assert(false, "audio manager available for settings")
+        return
+    audio.clear_duck()
+    var panel = SettingsPanelScript.new()
+    add_child(panel)
+    await get_tree().process_frame
+
+    var music_index := AudioServer.get_bus_index("Music")
+    panel.set_slider_value("Music", 35)
+    _assert(absf(audio.music_percent - 35.0) < 0.01, "the music slider changes the Music bus level")
+    var expected := AudioManagerScript.MUSIC_DB + linear_to_db(0.35)
+    _assert(absf(AudioServer.get_bus_volume_db(music_index) - expected) < 0.05, "the Music bus follows the slider in dB")
+
+    var config := ConfigFile.new()
+    _assert(config.load(AudioManagerScript.SETTINGS_PATH) == OK, "settings.cfg is written to user://")
+    _assert(int(config.get_value("audio", "music", -1)) == 35, "the music level is persisted")
+    _assert(int(config.get_value("audio", "master", -1)) == audio.master_percent(), "the master level is persisted")
+
+    audio.set_bus_percent("Music", 100)
+    _assert(audio.load_settings(), "settings reload from disk")
+    _assert(absf(audio.music_percent - 35.0) < 0.01, "a reload restores the persisted music level")
+
+    panel.set_slider_value("Master", 70)
+    audio.set_muted(true)
+    audio.set_muted(false)
+    _assert(audio.master_level == 7 and not audio.muted, "mute remembers the previous master volume")
+
+    panel.set_slider_value("Music", 100)
+    panel.set_slider_value("Master", 100)
+    _assert(audio.master_level == 10 and not audio.muted, "the mixer returns to full volume")
+    audio.save_settings()
+    panel.queue_free()
+    await get_tree().process_frame
+
+func _test_restart_clean_game() -> void:
+    print("-- e7 restart --")
+    var app = APP_SCENE.instantiate()
+    add_child(app)
+    app.dismiss_intro()
+    app.start_game()
+    var first = app.main
+    first.economy.ore = 7
+    first.build_manager.place_structure_checked(StructureScript.Type.SOLAR, Vector3(12, 0, 12), 0)
+    app.restart_game()
+    _assert(app.main != null and app.main != first, "restart replaces the world")
+    _assert(first.get_parent() == null, "the old world leaves the tree")
+    _assert(app.main.economy.ore == 300, "restart gives a clean economy")
+    _assert(app.main.build_manager.structures.size() > 0, "restart rebuilds the starting base")
+    _assert(not app.main._game_over and not get_tree().paused, "restart starts a live game")
+    _assert(app.main.get_node_or_null("GameOver") == null, "restart clears any end screen")
+    app.queue_free()
+    await get_tree().process_frame
+
+func _test_end_screen_retry_and_menu() -> void:
+    print("-- e7 end screen --")
+    var app = APP_SCENE.instantiate()
+    add_child(app)
+    app.dismiss_intro()
+    app.start_game()
+    var main = app.main
+    main.enemy_forge.take_damage(5000)
+    var result = main.get_node_or_null("GameOver/ResultLabel")
+    _assert(result != null and "VICTORIA" in result.text, "victory screen names the result")
+    var cause = main.get_node_or_null("GameOver/CauseLabel")
+    _assert(cause != null and "Forja enemiga" in cause.text, "victory screen states the cause")
+    _assert(main.get_node_or_null("GameOver/Buttons/RetryButton") != null, "end screen offers REINTENTAR")
+    _assert(main.get_node_or_null("GameOver/Buttons/MenuButton") != null, "end screen offers MENU PRINCIPAL")
+    _assert(not main.is_hud_visible(), "the gameplay HUD hides behind the end screen")
+    _assert(get_tree().paused, "the end screen freezes the world")
+
+    main.get_node("GameOver/Buttons/RetryButton").pressed.emit()
+    _assert(app.main != null and app.main != main, "REINTENTAR asks the shell for a fresh game")
+    _assert(app.main.economy.ore == 300 and not get_tree().paused, "retry starts from the initial state")
+
+    app.main.player_forge.take_damage(5000)
+    var second = app.main
+    var defeat = second.get_node_or_null("GameOver/ResultLabel")
+    _assert(defeat != null and "DERROTA" in defeat.text, "losing your Forge shows the defeat screen")
+    second.get_node("GameOver/Buttons/MenuButton").pressed.emit()
+    _assert(app.main == null, "MENU PRINCIPAL drops the world")
+    _assert(app.screen_name() == "menu" and not get_tree().paused, "returning to the menu unpauses the shell")
+    app.queue_free()
     await get_tree().process_frame
 
 # --- helpers -------------------------------------------------------------

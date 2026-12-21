@@ -12,12 +12,17 @@ extends Node
 #
 # This autoload is registered in project.godot, so `AudioManager` is available
 # globally. `M` toggles the Master mute and `+` / `-` move the Master level in
-# 10% steps.
+# 10% steps. E7 adds the per-bus levels behind the settings panel, mute that
+# remembers the previous master volume, and persistence in user://settings.cfg.
 
 const SAMPLE_RATE := 44100
 const BUS_MASTER := "Master"
 const BUS_MUSIC := "Music"
 const BUS_SFX := "SFX"
+
+# E7 settings live in the user folder, never next to the project.
+const SETTINGS_PATH := "user://settings.cfg"
+const FULL_PERCENT := 100.0
 
 const NAME_CLICK := "hud_click"
 const NAME_BUILD := "build_complete"
@@ -57,6 +62,14 @@ var streams: Dictionary = {}
 var muted: bool = false
 # Master level in tenths: 10 = 0 dB, 0 = silent.
 var master_level: int = STEP_STEPS
+# E7 mixer levels, 0..100. Master maps onto master_level; Music and SFX are
+# independent bus gains applied on top of the music bed's -5 dB.
+var music_percent: float = FULL_PERCENT
+var sfx_percent: float = FULL_PERCENT
+# Level the mute button must restore; mute never overwrites it with zero.
+var _pre_mute_master: int = STEP_STEPS
+# True while the pause screen holds the bed back and all one-shots are cut.
+var game_paused: bool = false
 var current_loop: String = ""
 # Instrumentation for the headless tests and for HUD feedback.
 var last_sfx: String = ""
@@ -83,6 +96,7 @@ func _ready() -> void:
 	_ensure_buses()
 	_ensure_players()
 	_ensure_streams()
+	load_settings()
 	print("Audio: %d synthesized streams, buses Master/Music/SFX" % streams.size())
 
 # --- buses ---------------------------------------------------------------
@@ -95,6 +109,7 @@ func _ensure_buses() -> void:
 	_music_bus = _ensure_bus(BUS_MUSIC)
 	_sfx_bus = _ensure_bus(BUS_SFX)
 	_apply_master()
+	_apply_sfx_volume()
 
 func _ensure_bus(bus_name: String) -> int:
 	var index := AudioServer.get_bus_index(bus_name)
@@ -160,6 +175,20 @@ func stop_loop() -> void:
 	loop_player.stop()
 	current_loop = ""
 
+# Pause cuts every one-shot and the extraction loop; the music bed ducks.
+func stop_all_sfx() -> void:
+	for player in _sfx_players:
+		player.stop()
+
+func set_game_paused(value: bool) -> void:
+	game_paused = value
+	if value:
+		stop_loop()
+		stop_all_sfx()
+		set_ducked(true)
+	else:
+		clear_duck()
+
 func play_music() -> void:
 	if not streams.has(NAME_AMBIENT):
 		return
@@ -193,17 +222,37 @@ func is_music_ducked() -> bool:
 func _apply_music_volume() -> void:
 	if _music_bus < 0:
 		return
-	var ducked := is_music_ducked()
-	AudioServer.set_bus_volume_db(_music_bus, MUSIC_DB + DUCK_DB if ducked else MUSIC_DB)
+	var linear := clampf(music_percent / FULL_PERCENT, 0.0, 1.0)
+	var db := MUSIC_DB + linear_to_db(maxf(linear, 0.0001))
+	if is_music_ducked():
+		db += DUCK_DB
+	AudioServer.set_bus_volume_db(_music_bus, db)
+
+func _apply_sfx_volume() -> void:
+	if _sfx_bus < 0:
+		return
+	var linear := clampf(sfx_percent / FULL_PERCENT, 0.0, 1.0)
+	AudioServer.set_bus_volume_db(_sfx_bus, linear_to_db(maxf(linear, 0.0001)))
 
 # --- mute / master -------------------------------------------------------
 
 func toggle_mute() -> bool:
 	set_muted(not muted)
+	# The quick mute key is still a setting: it must survive a restart.
+	save_settings()
 	return muted
 
 func set_muted(value: bool) -> void:
-	muted = value
+	if value:
+		# Remember the level the player actually had, so unmuting is a restore
+		# and not a jump to full volume.
+		if not muted and master_level > 0:
+			_pre_mute_master = master_level
+		muted = true
+	else:
+		if master_level == 0:
+			master_level = clampi(_pre_mute_master, 1, STEP_STEPS)
+		muted = false
 	_apply_master()
 	mute_changed.emit(muted)
 
@@ -211,9 +260,68 @@ func set_muted(value: bool) -> void:
 func adjust_master(step: int) -> int:
 	master_level = clampi(master_level + step, 0, STEP_STEPS)
 	muted = master_level == 0
+	if master_level > 0:
+		_pre_mute_master = master_level
 	_apply_master()
 	master_changed.emit(master_level)
 	return master_level
+
+func master_percent() -> int:
+	return master_level * 100 / STEP_STEPS
+
+# Slider entry point: 0..100 for any of the three buses.
+func set_bus_percent(bus_name: String, percent: float) -> void:
+	var value := clampf(percent, 0.0, FULL_PERCENT)
+	match bus_name:
+		BUS_MASTER:
+			master_level = clampi(int(round(value / 10.0)), 0, STEP_STEPS)
+			if master_level > 0:
+				_pre_mute_master = master_level
+			muted = master_level == 0
+			_apply_master()
+			master_changed.emit(master_level)
+		BUS_MUSIC:
+			music_percent = value
+			_apply_music_volume()
+		BUS_SFX:
+			sfx_percent = value
+			_apply_sfx_volume()
+
+func percent_of(bus_name: String) -> float:
+	match bus_name:
+		BUS_MASTER:
+			return float(master_percent())
+		BUS_MUSIC:
+			return music_percent
+		BUS_SFX:
+			return sfx_percent
+	return 0.0
+
+# --- persistence ---------------------------------------------------------
+
+func save_settings(path: String = SETTINGS_PATH) -> int:
+	var config := ConfigFile.new()
+	config.set_value("audio", "master", master_percent())
+	config.set_value("audio", "music", int(round(music_percent)))
+	config.set_value("audio", "sfx", int(round(sfx_percent)))
+	config.set_value("audio", "muted", muted)
+	return config.save(path)
+
+func load_settings(path: String = SETTINGS_PATH) -> bool:
+	var config := ConfigFile.new()
+	if config.load(path) != OK:
+		return false
+	var master_value := clampi(int(config.get_value("audio", "master", 100)), 0, 100)
+	master_level = clampi(int(round(float(master_value) / 10.0)), 0, STEP_STEPS)
+	music_percent = clampf(float(config.get_value("audio", "music", 100)), 0.0, FULL_PERCENT)
+	sfx_percent = clampf(float(config.get_value("audio", "sfx", 100)), 0.0, FULL_PERCENT)
+	muted = bool(config.get_value("audio", "muted", false))
+	if master_level > 0:
+		_pre_mute_master = master_level
+	_apply_master()
+	_apply_music_volume()
+	_apply_sfx_volume()
+	return true
 
 func _apply_master() -> void:
 	if _master_bus < 0:
