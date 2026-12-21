@@ -1,0 +1,19 @@
+[gd_scene load_steps=2 format=2]
+
+[ext_resource path="res://scripts/unit.gd" type="Script" id=1]
+
+[node name="Artillery" type="Node3D"]
+script = ExtResource( 1 )
+health = 150
+speed = 3.0
+attack_damage = 50
+attack_range = 7.0
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = CylinderMesh.new()
+mesh.radius = 1
+mesh.height = 2
+material = StandardMaterial3D.new()
+material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+material.albedo_color = Color("#D9A21B")
+material_override = material

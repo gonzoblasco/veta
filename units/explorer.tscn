@@ -1,0 +1,18 @@
+[gd_scene load_steps=2 format=2]
+
+[ext_resource path="res://scripts/unit.gd" type="Script" id=1]
+
+[node name="Explorer" type="Node3D"]
+script = ExtResource( 1 )
+health = 80
+speed = 8.0
+attack_damage = 5
+attack_range = 1.5
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+mesh = BoxMesh.new()
+mesh.size = Vector3(1,1,1)
+material = StandardMaterial3D.new()
+material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+material.albedo_color = Color("#26241F")
+material_override = material
