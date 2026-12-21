@@ -7,12 +7,14 @@ const Forge = preload("res://scripts/forge.gd")
 
 var economy = null
 var structures: Array = []
+# Optional Node3D parent so placed structures are visible in the 3D world.
+var world: Node3D = null
 
 func _init():
     # No initialization needed; economy will be assigned after creation.
     pass
 
-func place_structure(p_type: int, position: Vector3, vein = null) -> bool:
+func place_structure(p_type: int, position: Vector3, vein = null, p_team: int = 0) -> bool:
     var data = Structure.DATA.get(p_type, {})
     var ore_cost = data.get("ore_cost", 0)
     var energy_cost = data.get("energy_cost", 0)
@@ -21,17 +23,17 @@ func place_structure(p_type: int, position: Vector3, vein = null) -> bool:
     # Deduct cost
     economy.spend(ore_cost, energy_cost)
     # Create structure instance
+    var struct
     if p_type == Structure.Type.FORGE:
-        var struct = Forge.new()
-        struct.placement = position
-        # Set forge team based on placement? For now default team 0; tests set team later
-        structures.append(struct)
-        return true
+        struct = Forge.new(p_team)
     else:
-        var struct = Structure.new(p_type, vein)
-        struct.placement = position
-        structures.append(struct)
-        return true
+        struct = Structure.new(p_type, vein)
+    struct.placement = position
+    struct.position = position
+    if world:
+        world.add_child(struct)
+    structures.append(struct)
+    return true
 
 func get_structures() -> Array:
     return structures
@@ -39,4 +41,3 @@ func get_structures() -> Array:
 func tick(delta: float) -> void:
     for s in structures:
         s.process_tick(delta, economy, structures)
-

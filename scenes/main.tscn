@@ -1,12 +1,16 @@
-[gd_scene load_steps=3 format=2]
+[gd_scene load_steps=2 format=3]
 
-[ext_resource path="res://scripts/main.gd" type="Script" id=1]
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 
 [node name="Main" type="Node3D"]
-script = ExtResource( 1 )
+script = ExtResource("1_main")
 
 [node name="Camera" type="Camera3D" parent="."]
-rotation_degrees = Vector3(52, 45, 0)
+transform = Transform3D(0.707107, 0, -0.707107, -0.556671, 0.615661, -0.556671, 0.435231, 0.788011, 0.435231, 50, 75, 50)
+current = true
+fov = 70.0
 
 [node name="DirectionalLight" type="DirectionalLight3D" parent="."]
-rotation_degrees = Vector3(-45, 0, 0)
+transform = Transform3D(1, 0, 0, 0, 0.642788, 0.766044, 0, -0.766044, 0.642788, 0, 40, 0)
+light_energy = 1.1
+shadow_enabled = true
