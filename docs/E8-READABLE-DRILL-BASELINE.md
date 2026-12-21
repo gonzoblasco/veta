@@ -46,6 +46,7 @@ Se completan en `docs/GDD-ITEMS.md` las columnas Estado, Evidencia y Turno de **
 - Al agotarse la veta el panel muestra reserva 0 y “agotada” (la alerta `VETA AGOTADA` ya existe).
 - El bench corre con N = 50/100/200 y produce el informe; con `--headless` sale con código 2 y un error explícito.
 - Los 211 tests previos siguen pasando (corrida completa **sin** `--quit-after`, ver abajo).
+- El runner sale con código distinto de 0 si se corta antes de `=== SUMMARY` (p. ej. con `--quit-after 5`); hay una prueba de ese guard.
 
 ## Criterios de aceptación medibles
 
@@ -63,11 +64,11 @@ E8 no promete que 60 fps ni 150 ms se cumplan: promete que van a estar medidos.
 
 Chatarra y restos (G05, G11, G14), fosa al agotar una veta (G12), línea cortable (G08), Saturación, segunda y tercera facción, misión tutorial (G17), remapeo de teclas, optimización de rendimiento (si el bench muestra un problema, se documenta y va a E9).
 
-## Preguntas abiertas para Gonzo
+## Decisiones de Gonzo
 
-1. **Hardware objetivo:** el GDD exige “hardware objetivo declarado” y el ADR menciona la Mac mini, pero no hay un modelo ni renderer escrito. ¿Declaramos la Mac mini (modelo y chip) como objetivo del bench?
-2. **Orden del slice:** ¿preferís E8 como está o prefieres entrar directo a restos/chatarra y dejar la medición para después?
-3. **`--quit-after 5`:** ver nota de abajo; propongo corregir el comando en README y en el comentario de `tests/run_tests.gd`.
+1. **Hardware objetivo: la Mac mini**, pero el dato lo registra el propio bench y no se escribe a mano: modelo de chip, RAM, renderer y versión de Godot, leídos en runtime (`OS`, `RenderingServer`, `Engine`, `sysctl` si hace falta). Cada cifra queda ligada a esa máquina.
+2. **E8 como está.** Los restos (G11, G14) dependen de cifras que hoy no tienen línea base; medir antes de construir. Chatarra y restos quedan para E9.
+3. **Se corrige el comando de tests** en el README y en el comentario de `tests/run_tests.gd` (sin `--quit-after`), **y el runner falla** si el proceso termina sin haber llegado a `=== SUMMARY` (regla `compuertas-medibles`: un check que corta antes de terminar no es verde). Entra al alcance de E8 como parte de Trazabilidad.
 
 ## Nota previa: el comando de tests del encargo da falso verde
 
