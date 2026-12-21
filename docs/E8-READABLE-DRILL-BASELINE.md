@@ -73,3 +73,14 @@ Chatarra y restos (G05, G11, G14), fosa al agotar una veta (G12), línea cortabl
 ## Nota previa: el comando de tests del encargo da falso verde
 
 `godot --headless --path . --scene res://tests/run_tests.tscn --quit-after 5` sale con código 0 pero corta a los 5 frames: imprime 134 `PASS`, cero `FAIL` y **nunca llega a `=== SUMMARY`** (los tests asíncronos de navegación, shell y ajustes no corren). El comando sin `--quit-after` corre los 211 casos. El runner ya llama a `quit()` al terminar, así que el flag sobra y enmascara fallos. Además, bajo un sandbox sin escritura en `user://`, dos casos de ajustes (`the music level is persisted` y `a reload restores the persisted music level`) fallan porque `settings.cfg` no se puede escribir; con escritura pasan.
+
+## Addendum — correcciones detectadas al cerrar E8
+
+Autorizadas por Gonzo tras el informe de cierre. Siguen dentro del slice E8: no agregan sistemas nuevos.
+
+1. **Red por equipo (economía).** `Structure.compute_extraction_multiplier` no filtra por equipo: una repetidora, solar o Forja enemiga dentro de radio daba red a un pozo propio, y al revés. Corrección: solo cuentan como red y como refinería las estructuras del **mismo equipo** que el pozo. Criterio: tests que prueban que una repetidora enemiga en radio NO sube la tasa (0,5 sigue siendo 0,5), que una propia sí, y lo mismo para refinería y para el pozo enemigo respecto de estructuras propias. El panel y la economía siguen leyendo la misma función.
+2. **Dependencia de orden en los tests.** El caso «baked path around the pit» falla si los tests de E8 corren antes. Hay que encontrar la causa raíz (estado compartido del mapa de navegación entre instancias de `main`), corregirla y devolver los tests de E8 a su lugar natural, sin workaround. Criterio: la suite pasa con los casos E8 en cualquier orden (se prueba con al menos dos órdenes distintos).
+3. **Bench sin vsync.** El bench acepta un argumento para desactivar vsync y correr sin tope de refresco, y el informe presenta ambas tablas (con y sin vsync) rotuladas. Criterio: la tabla sin vsync muestra fps promedio y p1 que ya no están capados por el refresco; se reporta tal cual, cumpla o no los 60 fps.
+4. **Deuda menor.** Comentario obsoleto de `enemy_ai.gd` (45 s vs 90 s reales en `main.gd`) y `README.en.md` desactualizado respecto de E8.
+
+Fuera de alcance: optimizar rendimiento, cambiar balance, restos y chatarra (E9).
