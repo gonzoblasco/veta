@@ -18,6 +18,9 @@ const REFRESH_HZ := 5.0
 const BORDER := 1
 
 const COLOR_BASALT := Color("#26241F")
+# The panel sits over the battlefield render, so it needs to be darker than the
+# basalt used by the HUD frames to separate the map from the ground behind it.
+const COLOR_PANEL := Color("#14130F")
 const COLOR_HELIX := Color("#D9A21B")
 const COLOR_RUST := Color("#B04A2A")
 const COLOR_CERAMIC := Color("#E9E3D6")
@@ -69,7 +72,7 @@ func _build() -> void:
 	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
-	style.bg_color = COLOR_BASALT
+	style.bg_color = COLOR_PANEL
 	style.border_color = COLOR_HELIX
 	style.set_border_width_all(BORDER)
 	style.set_corner_radius_all(0)
@@ -176,7 +179,7 @@ func _build_blips() -> void:
 		var reserve: int = int(vein.get("reserve")) if vein.get("reserve") != null else 0
 		if reserve <= 0 or not _revealed(vein.global_position):
 			continue
-		_blips.append({"kind": "vein", "pos": world_to_minimap(vein.global_position), "color": COLOR_VEIN, "size": 3.5})
+		_blips.append({"kind": "vein", "pos": world_to_minimap(vein.global_position), "color": COLOR_VEIN, "size": 4.5})
 	for forge in get_tree().get_nodes_in_group("forge"):
 		if not is_instance_valid(forge) or not (forge is Node3D):
 			continue
@@ -186,7 +189,7 @@ func _build_blips() -> void:
 			"kind": "forge",
 			"pos": world_to_minimap(forge.global_position),
 			"color": _team_color(int(forge.get("team"))),
-			"size": 7.0,
+			"size": 9.0,
 		})
 	for structure in get_tree().get_nodes_in_group("structure"):
 		if not is_instance_valid(structure) or not (structure is Node3D):
@@ -197,7 +200,7 @@ func _build_blips() -> void:
 			"kind": "structure",
 			"pos": world_to_minimap(structure.global_position),
 			"color": _team_color(int(structure.get("team"))),
-			"size": 4.0,
+			"size": 5.0,
 		})
 	for unit in get_tree().get_nodes_in_group("unit"):
 		if not is_instance_valid(unit) or not (unit is Node3D):
@@ -209,7 +212,7 @@ func _build_blips() -> void:
 			"kind": "unit",
 			"pos": world_to_minimap(unit.global_position),
 			"color": _team_color(int(unit.get("team"))),
-			"size": 2.5,
+			"size": 3.2,
 		})
 
 func blips() -> Array:

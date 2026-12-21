@@ -33,27 +33,40 @@ Pathfinding, audio, balance, niebla por altura, visión compartida entre aliados
 
 ## Implementación (2026-12-21)
 
-- `scripts/fog_of_war.gd` — grilla, visión y overlay. `visible` se recalcula
+- `scripts/fog_of_war.gd` — grilla, visión y máscara. `visible` se recalcula
   entero en cada pasada y `explored` es monotónico; el estado de una celda se
   deriva de los dos arreglos, así que no hay un tercer buffer que pueda quedar
   desincronizado. Los nodos se coleccionan solo dentro del `World` de esa
   instancia de niebla, para que dos escenas vivas en el mismo árbol (tests) no
   se revelen entre sí.
-- **Alfa y espacio de color.** El compositor 3D de Godot mezcla en espacio
-  lineal: un alfa de 0,78 sobre negro solo quita ~51% de la luminancia sRGB, y
-  0,38 casi no se nota. El overlay guarda los valores del contrato (0,78 / 0,38)
-  como constantes y los convierte con `_linear_alpha` (`1 - (1-a)^2,2`) para que
-  en pantalla queden 22% y 62% de luminancia, que es lo que pide el corte. El
-  plano es `no_depth_test`: la niebla tapa el pozo de una celda sin explorar en
-  vez de quedar cortada por él.
-- El overlay cubre los 120 m de juego y un marco de cuatro planos sobre el
-  delantal visual de 300 m; sin eso, el borde del mapa se leía como un anillo
-  claro y conocido alrededor de un campo oscuro.
+- `scripts/fog_of_war.gdshader` — **el frente de niebla es un shader, no una
+  textura de 64×64 con filtro nearest.** La máscara guarda tres niveles (0
+  visible, 0,62 explorado, 1,0 inexplorado); el shader la muestrea con filtro
+  lineal y aplica `smoothstep` para abrir el frente a lo largo de una celda, así
+  que la grilla de 1,875 m se lee como niebla y no como un diamante de escalones.
+  El `smoothstep` vertical mezcla dos tonos: pizarra `#303845` para lo explorado
+  y basalto frío `#101216` para lo inexplorado —el terreno tostado no decide el
+  color—. Un ruido de valor muy suave modula el **color** y nunca el alfa: a
+  0,99 de opacidad, un 1% de alfa es un cambio de 10× en cuánto terreno se ve, y
+  eso se leía como estática.
+- **Alfa y espacio de color.** El compositor 3D mezcla en espacio lineal, así
+  que el 0,78 / 0,38 del contrato dejaba en pantalla 51% / 80% de la luminancia
+  del terreno: eso era el "manto marrón" del primer pase. Los valores afinados
+  (0,995 / 0,92) dan la separación real de tres estados. El plano usa
+  `depth_test_disabled`: la niebla tapa el pozo de una celda sin explorar en vez
+  de quedar cortada por él.
+- Un solo plano de 300 m cubre el mapa y el delantal visual: el UV se calcula en
+  espacio de mundo y se clampea, así que fuera del mapa gana la celda del borde
+  y no queda un anillo claro sin niebla.
 - `scripts/minimap.gd` — `SubViewport` de 220×220 con cámara ortográfica cenital
   (`size = 120`) sobre el mismo `world_3d`, más una capa de blips 2D: a 0,55
   px/m un tanque mide dos píxeles, así que las siluetas solas no alcanzan. Las
   vetas y los enemigos solo aparecen si la celda está explorada o visible. El
   marco ámbar se dibuja en la capa superior para que el render 3D no lo tape.
+- **Composición de la captura:** un explorador recorre de verdad la base → el
+  borde de la fosa, con una pasada de niebla cada 0,1 s; el corredor revelado y
+  la banda explorada detrás son lo que esa unidad vio. La cámara queda a 66 m
+  con el pitch y el yaw de juego, y el lado enemigo sigue bajo niebla.
 - **Verificación:** 17 casos nuevos en la suite headless (88 en total) y
   `docs/capturas/e4-01.png` a 1600×900 generada por `scenes/capture.tscn` con
   estado real del motor. En headless la captura sigue negándose a escribir.

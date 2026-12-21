@@ -7,8 +7,9 @@ class_name FogOfWar
 # A 64x64 grid over the 120x120 m map (1.875 m per cell). Every cell is in one
 # of three states: unexplored, explored (seen once, not currently watched) or
 # visible. Vision is recomputed at 5 Hz from the player's units and structures;
-# the overlay is a single textured plane whose per-texel alpha follows the grid,
-# drawn over the terrain and under the HUD.
+# the overlay is one plane drawn over the terrain and under the HUD, fed by a
+# 64x64 level mask and rendered by `fog_of_war.gdshader`, which smooths each
+# cell edge into a fog front and tints unexplored vs explored ground.
 #
 # Enemy nodes are hidden (and made unpickable) when their cell is not visible,
 # so the enemy base stays a rumour until something drives into it.
@@ -26,14 +27,27 @@ const UNEXPLORED := 0
 const EXPLORED := 1
 const VISIBLE := 2
 
-# Contract values from the E4 slice: black overlay at 0.78 (unexplored) and
-# 0.38 (explored). The 3D compositor blends in linear space, where alpha 0.78
-# still leaves 51% of the sRGB luminance on screen; `_linear_alpha` converts
-# the contract value to the linear alpha that actually produces 22% / 62% on
-# screen, which is what the slice is asking for.
-const ALPHA_UNEXPLORED := 0.78
-const ALPHA_EXPLORED := 0.38
-const BLEND_GAMMA := 2.2
+# Per-cell level written into the mask texture. The shader maps these to the
+# veil: 0 clear, 0.62 explored slate, 1.0 unexplored near-black.
+const LEVEL_VISIBLE := 0.0
+const LEVEL_EXPLORED := 0.62
+const LEVEL_UNEXPLORED := 1.0
+
+# Overlay opacity in the linear space the 3D compositor blends in. The E4
+# contract asks for a veil at 0.78 / 0.38 in sRGB terms; measured on screen
+# those values leave ~51% / ~80% of the terrain luminance, which is why the
+# first pass read as tinted ground. These tuned values give the three states
+# real separation: near-black, slate veil, clear.
+const ALPHA_UNEXPLORED := 0.995
+const ALPHA_EXPLORED := 0.92
+
+# Two cool basalt tones instead of one black: the unexplored cell is nearly
+# opaque, so its colour is what the eye reads; the explored veil is lighter and
+# cooler, and the shader blends between them with the veil depth.
+const COLOR_UNEXPLORED := Color("#101216")
+const COLOR_EXPLORED := Color("#303845")
+
+const FOG_SHADER = preload("res://scripts/fog_of_war.gdshader")
 
 # Vision radii in metres, straight from the E4 contract.
 const UNIT_VISION := {
@@ -238,84 +252,47 @@ func _apply_enemy_visibility(nodes: Array) -> void:
 func _build_overlay() -> void:
 	_ensure_grid()
 	_image = Image.create(GRID, GRID, false, Image.FORMAT_RGBA8)
-	_image.fill(Color(0, 0, 0, _linear_alpha(ALPHA_UNEXPLORED)))
+	_image.fill(Color(1, 1, 1, LEVEL_UNEXPLORED))
 	_texture = ImageTexture.create_from_image(_image)
 
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	# White albedo: the texture supplies pure black plus the per-cell alpha.
-	material.albedo_color = Color(1, 1, 1, 1)
-	material.albedo_texture = _texture
-	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# The fog is a screen-space fact, not a volume: it must cover the derrick
-	# in an unexplored cell instead of being sliced by it.
-	material.no_depth_test = true
-	material.disable_receive_shadows = true
+	var material := ShaderMaterial.new()
+	material.shader = FOG_SHADER
+	material.set_shader_parameter("fog_mask", _texture)
+	material.set_shader_parameter("unexplored_color", COLOR_UNEXPLORED)
+	material.set_shader_parameter("explored_color", COLOR_EXPLORED)
+	material.set_shader_parameter("alpha_explored", ALPHA_EXPLORED)
+	material.set_shader_parameter("alpha_unexplored", ALPHA_UNEXPLORED)
+	material.set_shader_parameter("map_size", MAP_SIZE)
 
 	_overlay = MeshInstance3D.new()
 	_overlay.name = "FogOverlay"
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(MAP_SIZE, MAP_SIZE)
+	# The plane covers the visual apron: outside the map the shader clamps to
+	# the border cell, so the apron stays fogged instead of glowing.
+	plane.size = Vector2(GROUND_SIZE, GROUND_SIZE)
 	_overlay.mesh = plane
 	_overlay.material_override = material
 	_overlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_overlay.position = Vector3(0, 0.06, 0)
 	add_child(_overlay)
 
-	_build_apron()
-
-# The playable map is 120 m inside a 300 m visual apron. Without this frame the
-# fog would stop at the map edge and the apron would read as a bright, fully
-# known ring around a dark battlefield.
-func _build_apron() -> void:
-	var alpha := _linear_alpha(ALPHA_UNEXPLORED)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_color = Color(0, 0, 0, alpha)
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.disable_receive_shadows = true
-
-	var strips := [
-		{"size": Vector2(GROUND_SIZE, (GROUND_SIZE - MAP_SIZE) * 0.5), "center": Vector2(0, -(HALF + (GROUND_SIZE - MAP_SIZE) * 0.25))},
-		{"size": Vector2(GROUND_SIZE, (GROUND_SIZE - MAP_SIZE) * 0.5), "center": Vector2(0, HALF + (GROUND_SIZE - MAP_SIZE) * 0.25)},
-		{"size": Vector2((GROUND_SIZE - MAP_SIZE) * 0.5, MAP_SIZE), "center": Vector2(-(HALF + (GROUND_SIZE - MAP_SIZE) * 0.25), 0)},
-		{"size": Vector2((GROUND_SIZE - MAP_SIZE) * 0.5, MAP_SIZE), "center": Vector2(HALF + (GROUND_SIZE - MAP_SIZE) * 0.25, 0)},
-	]
-	for strip in strips:
-		var quad := MeshInstance3D.new()
-		quad.name = "FogApron"
-		var plane := PlaneMesh.new()
-		plane.size = strip["size"]
-		quad.mesh = plane
-		quad.material_override = material
-		quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var center: Vector2 = strip["center"]
-		quad.position = Vector3(center.x, 0.06, center.y)
-		add_child(quad)
-
 func refresh_texture() -> void:
 	if _image == null or _texture == null:
 		return
 	for gy in range(GRID):
 		for gx in range(GRID):
-			var state := state_at_index(gy * GRID + gx)
-			var alpha := ALPHA_UNEXPLORED
-			if state == VISIBLE:
-				alpha = 0.0
-			elif state == EXPLORED:
-				alpha = ALPHA_EXPLORED
-			_image.set_pixel(gx, gy, Color(0, 0, 0, _linear_alpha(alpha)))
+			var level := _level_for_state(state_at_index(gy * GRID + gx))
+			_image.set_pixel(gx, gy, Color(1, 1, 1, level))
 	_texture.update(_image)
 
-# Maps an sRGB-space overlay alpha to the linear alpha that leaves the same
-# luminance on screen after the 3D compositor blends it.
-func _linear_alpha(alpha: float) -> float:
-	if alpha <= 0.0:
-		return 0.0
-	return 1.0 - pow(1.0 - alpha, BLEND_GAMMA)
+func _level_for_state(state: int) -> float:
+	match state:
+		VISIBLE:
+			return LEVEL_VISIBLE
+		EXPLORED:
+			return LEVEL_EXPLORED
+		_:
+			return LEVEL_UNEXPLORED
 
 func overlay_texture() -> ImageTexture:
 	return _texture
