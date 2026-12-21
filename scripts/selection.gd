@@ -16,10 +16,24 @@ signal order_issued(kind: String, point: Vector3)
 
 const GROUP_SLOTS := 9
 const DRAG_THRESHOLD := 8.0
-# A group order spreads its destinations inside this radius so units do not
-# stack on one point.
+const UnitScript = preload("res://scripts/unit.gd")
+# A group order spreads its destinations around the goal; this is the floor of that
+# disc, so small groups stay compact.
 const GROUP_SPREAD_RADIUS := 1.5
-const GOLDEN_ANGLE := 2.399963229728653
+# Weight of the arrival-order term in the destination assignment (1/m). The cost of
+# sending a unit to a destination is the distance walked plus WEIGHT x (the unit's
+# distance to the group's goal) x (depth of the destination beyond the goal, along
+# the approach). Far units pay more for deep slots, so the units already close take
+# the deep slots and the ones still coming take the near slots: the lattice fills
+# from the back to the front and nobody squeezes through a settled unit. Measured
+# stable between 0,01 and 0,4; without the term the 100-unit case fails.
+const ARRIVAL_ORDER_WEIGHT := 0.08
+# Sweeps of the pairwise-swap repair of the assignment (it stops earlier when a
+# sweep changes nothing).
+const ASSIGN_SWEEPS := 40
+# Groups up to this size get the optimal assignment; larger ones the greedy fill
+# plus pairwise-swap repair (the optimal one costs too much per order).
+const ASSIGN_EXACT_MAX := 48
 const OWN_COLOR := Color("#D9A21B")
 const ENEMY_COLOR := Color("#D9432F")
 # Physics layer of the cursor rays: units, structure picks and terrain.
@@ -304,26 +318,214 @@ func order_move(point: Vector3, attack_move: bool = false) -> int:
 			movers.append(unit)
 	if movers.is_empty():
 		return 0
-	var points := spread_destinations(point, movers.size())
+	var max_radius := 0.0
+	for unit in movers:
+		max_radius = maxf(max_radius, unit.contact_radius())
+	var points := assign_destinations(movers, spread_destinations(point, movers.size(), max_radius))
 	for i in range(movers.size()):
 		movers[i].attack_target = null
 		movers[i].move_to(points[i], attack_move)
 	return movers.size()
 
-# Distinct destinations around `center`, all within GROUP_SPREAD_RADIUS. The
-# golden angle keeps consecutive slots from lining up, and the radius grows as
-# sqrt(i/n) so the group fills the disc instead of piling on the rim.
-static func spread_destinations(center: Vector3, count: int) -> Array:
+# Matches each unit to one of the destinations, filling the lattice from the back
+# to the front: the destinations are visited from the deepest one (farthest beyond
+# the goal along the approach) to the nearest, and each takes the closest unit still
+# without one. The units that are already near take the deep slots and arrive
+# first; the ones still coming take the near slots, so nobody squeezes through a
+# settled unit, and a unit takes the slot beside its own path instead of crossing
+# the group. O(n^2) (a few ms for 200 units; the optimal assignment, tried first,
+# costs 330 ms at 200 in GDScript). Returns the points reordered so that
+# result[i] belongs to units[i].
+static func assign_destinations(units: Array, points: Array) -> Array:
+	var n := units.size()
+	if n <= 1 or points.size() != n:
+		return points
+	var centroid := Vector2.ZERO
+	var middle := Vector2.ZERO
+	var here := PackedVector2Array()
+	here.resize(n)
+	var spots := PackedVector2Array()
+	spots.resize(n)
+	for i in range(n):
+		here[i] = Vector2(units[i].global_position.x, units[i].global_position.z)
+		spots[i] = Vector2(points[i].x, points[i].z)
+		centroid += here[i]
+		middle += spots[i]
+	centroid /= float(n)
+	middle /= float(n)
+	var approach := middle - centroid
+	if approach.length() > 0.001:
+		approach = approach.normalized()
+	if n <= ASSIGN_EXACT_MAX:
+		return _assign_exact(here, spots, points, middle, approach)
+	# Destination indices, deepest first (ties by index: deterministic).
+	var order: Array = range(n)
+	order.sort_custom(func(a, b):
+		var da := (spots[a] - middle).dot(approach)
+		var db := (spots[b] - middle).dot(approach)
+		if absf(da - db) > 0.0001:
+			return da > db
+		return a < b)
+	var taken := PackedByteArray()
+	taken.resize(n)
+	var result: Array = []
+	result.resize(n)
+	var slot := PackedInt32Array()
+	slot.resize(n)
+	for j in order:
+		var best := -1
+		var best_d := INF
+		for i in range(n):
+			if taken[i] == 1:
+				continue
+			var d := here[i].distance_squared_to(spots[j])
+			if d < best_d:
+				best_d = d
+				best = i
+		taken[best] = 1
+		slot[best] = j
+	# 2-opt repair: swap the slots of two units while the swap lowers the total cost
+	# (distance walked plus the arrival-order term). It removes the crossings the
+	# greedy pass leaves; bounded sweeps keep the cost predictable.
+	var near := PackedFloat64Array()
+	near.resize(n)
+	var depth := PackedFloat64Array()
+	depth.resize(n)
+	for i in range(n):
+		near[i] = (here[i] - middle).length()
+		depth[i] = (spots[i] - middle).dot(approach)
+	for sweep in range(ASSIGN_SWEEPS):
+		var improved := false
+		for a in range(n):
+			var ja := slot[a]
+			for b in range(a + 1, n):
+				var jb := slot[b]
+				var now := here[a].distance_to(spots[ja]) + here[b].distance_to(spots[jb]) \
+					+ ARRIVAL_ORDER_WEIGHT * (near[a] * depth[ja] + near[b] * depth[jb])
+				var swapped := here[a].distance_to(spots[jb]) + here[b].distance_to(spots[ja]) \
+					+ ARRIVAL_ORDER_WEIGHT * (near[a] * depth[jb] + near[b] * depth[ja])
+				if swapped < now - 0.0001:
+					slot[a] = jb
+					slot[b] = ja
+					ja = jb
+					improved = true
+		if not improved:
+			break
+	for i in range(n):
+		result[i] = points[slot[i]]
+	return result
+
+# Optimal assignment (Hungarian method) for small groups: minimal total of distance
+# walked plus the arrival-order term. O(n^3): 9 ms at 50 units, 330 ms at 200, hence
+# the ASSIGN_EXACT_MAX limit. Same contract as assign_destinations.
+static func _assign_exact(here: PackedVector2Array, spots: PackedVector2Array, points: Array, middle: Vector2, approach: Vector2) -> Array:
+	var n := here.size()
+	# Flat n x n cost matrix, row-major: the distance walked plus the arrival-order
+	# term (see ARRIVAL_ORDER_WEIGHT).
+	var cost := PackedFloat64Array()
+	cost.resize(n * n)
+	for i in range(n):
+		var near := (here[i] - middle).length()
+		var base := i * n
+		for j in range(n):
+			var depth := (spots[j] - middle).dot(approach)
+			cost[base + j] = here[i].distance_to(spots[j]) + ARRIVAL_ORDER_WEIGHT * near * depth
+	# Hungarian method with potentials; rows and columns are 1-based (index 0 is the
+	# sentinel of the algorithm).
+	var u := PackedFloat64Array()
+	var v := PackedFloat64Array()
+	u.resize(n + 1)
+	v.resize(n + 1)
+	var matched := PackedInt32Array()  # matched[j] = row assigned to column j
+	matched.resize(n + 1)
+	var way := PackedInt32Array()
+	way.resize(n + 1)
+	var minv := PackedFloat64Array()
+	minv.resize(n + 1)
+	var used := PackedByteArray()
+	used.resize(n + 1)
+	for i in range(1, n + 1):
+		matched[0] = i
+		var j0 := 0
+		minv.fill(INF)
+		used.fill(0)
+		while true:
+			used[j0] = 1
+			var i0 := matched[j0]
+			var row_base := (i0 - 1) * n - 1
+			var u_i0 := u[i0]
+			var delta := INF
+			var j1 := 0
+			for j in range(1, n + 1):
+				if used[j] == 1:
+					continue
+				var cur := cost[row_base + j] - u_i0 - v[j]
+				if cur < minv[j]:
+					minv[j] = cur
+					way[j] = j0
+				if minv[j] < delta:
+					delta = minv[j]
+					j1 = j
+			for j in range(n + 1):
+				if used[j] == 1:
+					u[matched[j]] += delta
+					v[j] -= delta
+				else:
+					minv[j] -= delta
+			j0 = j1
+			if matched[j0] == 0:
+				break
+		while true:
+			var j1 := way[j0]
+			matched[j0] = matched[j1]
+			j0 = j1
+			if j0 == 0:
+				break
+	var result: Array = []
+	result.resize(n)
+	for j in range(1, n + 1):
+		result[matched[j] - 1] = points[j - 1]
+	return result
+
+# Spacing of the destination lattice: the separation target between two units of
+# the group's largest contact radius. Destinations never sit closer than this, so
+# a unit that arrives is not pushed off its spot by its neighbours.
+static func group_spread_spacing(max_radius: float) -> float:
+	return UnitScript.CONTACT_FACTOR * 2.0 * max_radius
+
+# Radius of the disc that holds `count` destinations on the lattice: the area of
+# `count` hex cells plus one spacing for the ragged rim. Never below
+# GROUP_SPREAD_RADIUS.
+static func group_spread_radius(count: int, max_radius: float) -> float:
+	var spacing := group_spread_spacing(max_radius)
+	var hex_area: float = 0.866 * spacing * spacing
+	return maxf(GROUP_SPREAD_RADIUS, sqrt(float(count) * hex_area / PI) + spacing)
+
+# Distinct destinations around `center`: the `count` points of a hexagonal lattice
+# closest to the centre. Hex packing is the densest layout that keeps a minimum
+# distance, so every pair is at least group_spread_spacing apart. A group of one
+# stands on the point itself.
+static func spread_destinations(center: Vector3, count: int, max_radius: float = 0.8) -> Array:
 	var points: Array = []
 	if count <= 0:
 		return points
 	if count == 1:
 		points.append(center)
 		return points
+	var spacing := group_spread_spacing(max_radius)
+	var rings := int(ceil(group_spread_radius(count, max_radius) / (spacing * 0.866))) + 1
+	var cells: Array = []
+	for r in range(-rings, rings + 1):
+		for q in range(-rings, rings + 1):
+			var offset := Vector2(spacing * (float(q) + float(r) * 0.5), spacing * 0.866 * float(r))
+			cells.append([offset.length_squared(), atan2(offset.y, offset.x), offset])
+	cells.sort_custom(func(a, b):
+		if absf(a[0] - b[0]) > 0.0001:
+			return a[0] < b[0]
+		return a[1] < b[1])
 	for i in range(count):
-		var angle := float(i) * GOLDEN_ANGLE
-		var radius := GROUP_SPREAD_RADIUS * sqrt((float(i) + 0.5) / float(count))
-		points.append(center + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius))
+		var offset: Vector2 = cells[i][2]
+		points.append(center + Vector3(offset.x, 0.0, offset.y))
 	return points
 
 # --- control groups -------------------------------------------------------

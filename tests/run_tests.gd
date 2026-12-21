@@ -1023,7 +1023,10 @@ func _test_separation_same_destination() -> void:
 func _test_group_spread_destinations() -> void:
     print("-- group spread --")
     var center := Vector3(5, 0, -24)
-    var points: Array = SelectionScript.spread_destinations(center, 6)
+    # E9: the disc grows with the group at contact spacing (r = 0,8 m explorers),
+    # so six units no longer fit the old fixed 1.5 m disc. The bound is computed.
+    var disc: float = SelectionScript.group_spread_radius(6, 0.8)
+    var points: Array = SelectionScript.spread_destinations(center, 6, 0.8)
     _assert(points.size() == 6, "six slots are generated for six units")
     var distinct := {}
     var max_offset := 0.0
@@ -1031,7 +1034,12 @@ func _test_group_spread_destinations() -> void:
         distinct[Vector2(snappedf(point.x, 0.001), snappedf(point.z, 0.001))] = true
         max_offset = maxf(max_offset, Vector2(point.x - center.x, point.z - center.z).length())
     _assert(distinct.size() == 6, "the six destinations are all distinct")
-    _assert(max_offset <= SelectionScript.GROUP_SPREAD_RADIUS + 0.001, "every destination stays inside the 1.5 m radius")
+    _assert(max_offset <= disc + 0.001, "every destination stays inside the group disc (%.2f m)" % disc)
+    var closest := 999.0
+    for i in range(points.size()):
+        for j in range(i + 1, points.size()):
+            closest = minf(closest, Vector2(points[i].x - points[j].x, points[i].z - points[j].z).length())
+    _assert(closest >= 0.85 * (0.8 + 0.8), "destinations keep 0,85 × (r1 + r2) apart (closest %.2f m)" % closest)
 
     # End to end: six real units under one order get six distinct targets.
     var nav = NavigationScript.new()
