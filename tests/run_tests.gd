@@ -72,6 +72,11 @@ func _ready() -> void:
     await _test_separation_same_destination()
     await _test_group_spread_destinations()
     await _test_repath_on_new_destination()
+    await _test_collision_hundred_at_one_point()
+    await _test_stress_same_exact_point()
+    await _test_collision_crossing_groups()
+    await _test_attacker_keeps_range()
+    await _test_resting_units_yield()
     _test_menu_before_world()
     await _test_start_builds_world()
     await _test_esc_pause_and_resume()
@@ -1090,6 +1095,274 @@ func _test_repath_on_new_destination() -> void:
 
     if is_instance_valid(unit):
         unit.free()
+    nav.free()
+    await get_tree().process_frame
+
+# --- E9 collision: minimum distance between units -------------------------
+
+# Minimum distance the criteria measure: 0,85 × (r1 + r2), with r from each unit.
+const E9_CONTACT_FACTOR := 0.85
+const E9_TRANSIENT_FRAMES := 30  # 0,5 s at 60 tps
+
+func _pair_min_distance(a: Node3D, b: Node3D) -> float:
+    return Vector2(a.global_position.x - b.global_position.x, a.global_position.z - b.global_position.z).length()
+
+# Number of pairs closer than 0,85 × (r1 + r2) (with a 1 cm tolerance).
+func _pair_violations(units: Array) -> int:
+    var count := 0
+    for i in range(units.size()):
+        var a = units[i]
+        if not is_instance_valid(a):
+            continue
+        for j in range(i + 1, units.size()):
+            var b = units[j]
+            if not is_instance_valid(b):
+                continue
+            var limit: float = E9_CONTACT_FACTOR * (a.contact_radius() + b.contact_radius())
+            if _pair_min_distance(a, b) < limit - 0.01:
+                count += 1
+    return count
+
+# Advances the run length of every pair that is currently too close. A pair's
+# transient is its own continuous run of frames, not the whole group's.
+func _advance_pair_runs(units: Array, runs: Dictionary) -> Dictionary:
+    var next := {}
+    for i in range(units.size()):
+        var a = units[i]
+        if not is_instance_valid(a):
+            continue
+        for j in range(i + 1, units.size()):
+            var b = units[j]
+            if not is_instance_valid(b):
+                continue
+            var limit: float = E9_CONTACT_FACTOR * (a.contact_radius() + b.contact_radius())
+            if _pair_min_distance(a, b) < limit - 0.01:
+                var key := i * 100000 + j
+                next[key] = int(runs.get(key, 0)) + 1
+    return next
+
+func _longest_run(runs: Dictionary) -> int:
+    var longest := 0
+    for key in runs:
+        longest = maxi(longest, int(runs[key]))
+    return longest
+
+func _spawn_test_explorers(positions: Array, p_team: int = 0) -> Array:
+    var units: Array = []
+    for pos in positions:
+        var unit = EXPLORER_SCENE.instantiate()
+        unit.team = p_team
+        add_child(unit)
+        unit.global_position = pos
+        units.append(unit)
+    return units
+
+func _free_all(units: Array) -> void:
+    for unit in units:
+        if is_instance_valid(unit):
+            unit.free()
+
+func _test_collision_hundred_at_one_point() -> void:
+    print("-- collision: 100 units ordered to one point --")
+    var nav = NavigationScript.new()
+    await _add_navigation(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    var positions: Array = []
+    for i in range(100):
+        positions.append(Vector3(-30.0 + float(i % 10) * 2.0, 0, 30.0 + float(i / 10) * 2.0))
+    var units := _spawn_test_explorers(positions)
+    await get_tree().physics_frame
+
+    # The player's order: all 100 selected, one click. order_move spreads the
+    # destinations over the group disc, as the right click does.
+    var point := Vector3(0, 0, 40)
+    var selector = SelectionScript.new()
+    add_child(selector)
+    selector.select_units(units)
+    var ordered: int = selector.order_move(point)
+    _assert(ordered == 100, "the order reaches all 100 selected units (%d)" % ordered)
+
+    var runs := {}
+    var worst_run := 0
+    for frame in range(300):  # 5 s
+        await get_tree().physics_frame
+        runs = _advance_pair_runs(units, runs)
+        worst_run = maxi(worst_run, _longest_run(runs))
+
+    var final_violations := _pair_violations(units)
+    _assert(final_violations == 0, "100 units ordered to one point: no pair closer than 0,85 × (r1 + r2) after 5 s (%d pairs)" % final_violations)
+    _assert(worst_run <= E9_TRANSIENT_FRAMES, "100 units ordered to one point: no pair stays too close over 0,5 s (worst pair run %d frames)" % worst_run)
+    var farthest := 0.0
+    for unit in units:
+        farthest = maxf(farthest, Vector2(unit.global_position.x - point.x, unit.global_position.z - point.z).length())
+    _assert(farthest < 15.0, "100 units ordered to one point stay grouped around the point (farthest %.2f m)" % farthest)
+
+    _free_all(units)
+    selector.free()
+    nav.free()
+    await get_tree().process_frame
+
+# Informative only, no hard assertion: every unit sent to the exact same point
+# with move_to, which the player's order never does. Its numbers are reported.
+func _test_stress_same_exact_point() -> void:
+    print("-- stress: same exact point (informative, no assertion) --")
+    var nav = NavigationScript.new()
+    await _add_navigation(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    var positions: Array = []
+    for i in range(100):
+        positions.append(Vector3(-30.0 + float(i % 10) * 2.0, 0, 30.0 + float(i / 10) * 2.0))
+    var units := _spawn_test_explorers(positions)
+    await get_tree().physics_frame
+
+    var point := Vector3(0, 0, 40)
+    for unit in units:
+        unit.move_to(point)
+
+    var runs := {}
+    var worst_run := 0
+    for frame in range(300):  # 5 s
+        await get_tree().physics_frame
+        runs = _advance_pair_runs(units, runs)
+        worst_run = maxi(worst_run, _longest_run(runs))
+    var farthest := 0.0
+    for unit in units:
+        farthest = maxf(farthest, Vector2(unit.global_position.x - point.x, unit.global_position.z - point.z).length())
+    print("STRESS same-exact-point: pairs too close at 5 s = %d, worst pair run = %d frames, farthest = %.2f m" % [_pair_violations(units), worst_run, farthest])
+
+    _free_all(units)
+    nav.free()
+    await get_tree().process_frame
+
+func _test_collision_crossing_groups() -> void:
+    print("-- collision: two groups crossing --")
+    var nav = NavigationScript.new()
+    await _add_navigation(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    # Group A runs west to east along z = 35; group B runs south to north along
+    # x = 0. Both lanes cross at (0, 0, 35), well outside the pit (r 13.5 m).
+    var a_start: Array = []
+    var a_goal: Array = []
+    var b_start: Array = []
+    var b_goal: Array = []
+    for i in range(20):
+        var col := float(i % 5 - 2) * 2.0
+        var row := float(i / 5 - 2) * 2.0
+        a_start.append(Vector3(-25.0 + col, 0, 35.0 + row))
+        a_goal.append(Vector3(25.0 + col, 0, 35.0 + row))
+        b_start.append(Vector3(col, 0, 25.0 + row))
+        b_goal.append(Vector3(col, 0, 45.0 + row))
+    var group_a := _spawn_test_explorers(a_start)
+    var group_b := _spawn_test_explorers(b_start)
+    var everyone := group_a + group_b
+    await get_tree().physics_frame
+    # Each group gets one player order (order_move spreads its destinations).
+    var selector = SelectionScript.new()
+    add_child(selector)
+    selector.select_units(group_a)
+    selector.order_move(Vector3(25, 0, 35))
+    selector.select_units(group_b)
+    selector.order_move(Vector3(0, 0, 45))
+
+    var runs := {}
+    var worst_run := 0
+    var frames := 0
+    while frames < 900:  # 15 s budget
+        await get_tree().physics_frame
+        frames += 1
+        runs = _advance_pair_runs(everyone, runs)
+        worst_run = maxi(worst_run, _longest_run(runs))
+        var arrived := true
+        for unit in everyone:
+            if unit.has_move_target:
+                arrived = false
+                break
+        if arrived:
+            break
+
+    var arrived_count := 0
+    for unit in everyone:
+        if unit.global_position.distance_to(unit.move_target) < 1.5:
+            arrived_count += 1
+    _assert(arrived_count == 40, "crossing groups: all 40 units reach their goals and go around each other (%d/40)" % arrived_count)
+    _assert(_pair_violations(everyone) == 0, "crossing groups: no pair closer than 0,85 × (r1 + r2) at the end")
+    _assert(worst_run <= E9_TRANSIENT_FRAMES, "crossing groups: no pair stays too close over 0,5 s (worst pair run %d frames)" % worst_run)
+
+    _free_all(everyone)
+    selector.free()
+    nav.free()
+    await get_tree().process_frame
+
+func _test_attacker_keeps_range() -> void:
+    print("-- collision: attacker keeps its range --")
+    var nav = NavigationScript.new()
+    await _add_navigation(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    var attacker = EXPLORER_SCENE.instantiate()
+    var enemy = EXPLORER_SCENE.instantiate()
+    enemy.team = 1
+    add_child(attacker)
+    add_child(enemy)
+    attacker.global_position = Vector3(-30, 0, 40)
+    enemy.global_position = Vector3(-30, 0, 41.5)
+    await get_tree().physics_frame
+    # A friendly unit walks through both of them.
+    var pusher = _spawn_test_explorers([Vector3(-30, 0, 36)])[0]
+    await get_tree().physics_frame
+    pusher.move_to(Vector3(-30, 0, 44))
+
+    var start: Vector3 = attacker.global_position
+    for frame in range(90):
+        await get_tree().physics_frame
+    var in_range: bool = attacker.global_position.distance_to(enemy.global_position) <= attacker.attack_range
+    _assert(attacker.global_position.distance_to(start) < 0.01, "an attacking unit is not pushed out of its range (moved %.3f m)" % attacker.global_position.distance_to(start))
+    _assert(in_range, "the attacker still reaches its target after the push")
+    _assert(enemy.current_health < enemy.max_health, "the attacker keeps firing from its range")
+
+    _free_all([attacker, enemy, pusher])
+    nav.free()
+    await get_tree().process_frame
+
+func _test_resting_units_yield() -> void:
+    print("-- collision: resting units yield to moving ones --")
+    var nav = NavigationScript.new()
+    await _add_navigation(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    var resting = _spawn_test_explorers([Vector3(-25, 0, 40)])[0]
+    var mover = _spawn_test_explorers([Vector3(-30, 0, 40)])[0]
+    await get_tree().physics_frame
+
+    # Free run of the same 10 m with nobody in the way: the reference time.
+    var free = _spawn_test_explorers([Vector3(-30, 0, 20)])[0]
+    await get_tree().physics_frame
+    free.move_to(Vector3(-20, 0, 20))
+    var free_frames := 0
+    while free_frames < 240 and free.has_move_target:
+        await get_tree().physics_frame
+        free_frames += 1
+    _free_all([free])
+
+    mover.move_to(Vector3(-20, 0, 40))
+    var frames := 0
+    while frames < 240 and mover.has_move_target:
+        await get_tree().physics_frame
+        frames += 1
+    var shove: float = resting.global_position.distance_to(Vector3(-25, 0, 40))
+    _assert(shove >= 0.3, "the resting unit yields to the mover (moved %.2f m)" % shove)
+    _assert(frames <= free_frames + 10, "the moving unit is not slowed by a resting one (%d frames, free run %d)" % [frames, free_frames])
+    _assert(mover.global_position.distance_to(Vector3(-20, 0, 40)) < 1.5, "the moving unit reaches its goal past the resting one")
+
+    _free_all([resting, mover])
     nav.free()
     await get_tree().process_frame
 

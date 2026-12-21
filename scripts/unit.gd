@@ -26,15 +26,42 @@ var has_move_target: bool = false
 var attack_move: bool = false
 var attack_target: Node3D = null
 var _scan_timer: float = 0.0
+# Blocked-mover bookkeeping (E9): time in the current window, where it started,
+# and whether another unit was in contact during it.
 
 # --- navigation / separation (E5) ---------------------------------------
 # Units path through the NavigationRegion3D built by scripts/navigation.gd.
 # When no navigation node exists (isolated unit tests) they fall back to the
 # old straight-line movement.
-const SEPARATION_RADIUS := 1.2
-# Cap the shove at a fraction of the unit's own step so separation never
-# cancels an approach: a unit still closes 60% of its step while being pushed.
+# Separation target between two units: CONTACT_FACTOR × (r1 + r2), where r is the
+# contact radius of each unit type (E9). Penetration is corrected in proportion
+# to how far inside that target a unit is, capped per frame. The target (0,90) is
+# above the 0,85 criterion measured in tests/run_tests.gd, as a margin against
+# the residual of the iterative correction. The margin does not close the case
+# of 100 units at one point at the visual radii: see the E9 report.
+const CONTACT_FACTOR := 0.9
+# Contact radius by type, in metres: the outer half-width of the drawn body (the
+# skids or tracks, see _build_visual), so two units side by side meet at 85% of
+# their visual contact. Confirmed in docs/capturas/e9-contact-radius.png.
+# MAX_CONTACT_RADIUS bounds the neighbour search of the spatial hash.
+const CONTACT_RADIUS := {"explorer": 0.8, "tank": 1.42, "artillery": 1.3, "constructor": 1.25}
+const MAX_CONTACT_RADIUS := 1.45
+# Spatial hash: 2 m cells. Candidates are searched in every cell within reach of
+# the largest possible contact distance (see _apply_separation), so a tank pair
+# (up to 2.6 m) still finds its neighbours.
+const GRID_CELL := 2.0
+# Cap the push at a fraction of the unit's own step per frame, so separation
+# never teleports a unit and never cancels an approach in one frame. A mover keeps
+# the 0.4 cap; a resting unit may yield a full step per frame, the speed at which
+# a mover can push into it, so it actually clears the way instead of being
+# overrun for seconds.
 const SEPARATION_STEP_FRACTION := 0.4
+const SEPARATION_YIELD_FRACTION := 1.0
+# Spatial hash shared by all units: cell -> {instance_id: unit}, and the cell each
+# unit is filed in. A unit files itself when it separates and removes itself on
+# leaving the tree, so no per-frame group scan is needed.
+static var _grid_cells: Dictionary = {}
+static var _grid_cell_of: Dictionary = {}
 const ARRIVE_DISTANCE := 0.5
 # A chase target that drifted further than this re-paths; a plain move keeps
 # its destination and never re-paths per frame.
@@ -209,33 +236,105 @@ func _move_direct(dest: Vector3, remaining: float, delta: float) -> void:
         return
     global_position += dir.normalized() * minf(speed * delta, remaining)
 
-# Soft local separation. Units closer than SEPARATION_RADIUS push each other
-# apart a capped fraction of their step, so there is no teleport and an
-# approach is never fully cancelled. A unit already firing from range keeps its
-# spot: separation must not push it out of attack range.
-func _apply_separation(delta: float) -> void:
-    if _valid_target() and _flat_distance(attack_target.global_position) <= attack_range:
+func contact_radius() -> float:
+    return float(CONTACT_RADIUS.get(unit_type, 0.5))
+
+func _exit_tree() -> void:
+    _grid_remove()
+
+func _grid_cell_at(point: Vector3) -> Vector2i:
+    return Vector2i(floori(point.x / GRID_CELL), floori(point.z / GRID_CELL))
+
+# Files the unit under its current cell. Only moves the entry when the unit has
+# crossed into another cell.
+func _grid_place() -> void:
+    var id := get_instance_id()
+    var cell := _grid_cell_at(global_position)
+    if _grid_cell_of.get(id) == cell:
         return
+    _grid_remove()
+    _grid_cell_of[id] = cell
+    if not _grid_cells.has(cell):
+        _grid_cells[cell] = {}
+    _grid_cells[cell][id] = self
+
+func _grid_remove() -> void:
+    var id := get_instance_id()
+    if not _grid_cell_of.has(id):
+        return
+    var cell: Vector2i = _grid_cell_of[id]
+    _grid_cell_of.erase(id)
+    if _grid_cells.has(cell):
+        _grid_cells[cell].erase(id)
+        if _grid_cells[cell].is_empty():
+            _grid_cells.erase(cell)
+
+# A unit firing from its attack range holds its spot: separation neither moves it
+# nor lets it be pushed out of range.
+func _is_holding_fire() -> bool:
+    return _valid_target() and _flat_distance(attack_target.global_position) <= attack_range
+
+# A unit is moving when it has a move order or is chasing a target out of range.
+func _is_moving() -> bool:
+    return has_move_target or (_valid_target() and not _is_holding_fire())
+
+# How much of a pair's correction falls on this unit (the other unit takes the
+# rest). A firing unit takes none, so the other one gives way entirely. Between
+# two movers, or two resting units, they split evenly. A resting unit gives way
+# to a mover; a mover is not pushed by a resting one.
+func _separation_share(other: Unit) -> float:
+    if other._is_holding_fire():
+        return 1.0
+    var mine := _is_moving()
+    var theirs := other._is_moving()
+    if mine == theirs:
+        return 0.5
+    return 0.0 if mine else 1.0
+
+# Keeps every pair of units at least CONTACT_FACTOR × (r1 + r2) apart. The
+# correction is proportional to the penetration, capped per frame; the candidates
+# come from the spatial hash (own cell plus neighbours), not from a group scan.
+func _apply_separation(delta: float) -> void:
+    _grid_place()
+    if _is_holding_fire():
+        return
+    var my_radius := contact_radius()
+    var my_id := get_instance_id()
+    var here := _grid_cell_at(global_position)
     var push := Vector3.ZERO
-    for other in get_tree().get_nodes_in_group("unit"):
-        if other == self or not is_instance_valid(other):
-            continue
-        if other.current_health <= 0:
-            continue
-        var offset: Vector3 = global_position - other.global_position
-        offset.y = 0.0
-        var distance := offset.length()
-        if distance >= SEPARATION_RADIUS:
-            continue
-        if distance < 0.01:
-            # Coincident units pick opposed directions from their ids, so the
-            # pair always splits instead of moving as one.
-            offset = Vector3(1, 0, 0) if get_instance_id() < other.get_instance_id() else Vector3(-1, 0, 0)
-            distance = 0.01
-        push += offset.normalized() * ((SEPARATION_RADIUS - distance) * 0.5)
+    # Cells within reach of the largest contact this unit can have.
+    var reach := ceili(CONTACT_FACTOR * (my_radius + MAX_CONTACT_RADIUS) / GRID_CELL)
+    for dx in range(-reach, reach + 1):
+        for dz in range(-reach, reach + 1):
+            var members = _grid_cells.get(Vector2i(here.x + dx, here.y + dz))
+            if members == null:
+                continue
+            for other_id in members.keys():
+                var other = members[other_id]
+                if not is_instance_valid(other):
+                    members.erase(other_id)
+                    continue
+                if other == self or other.current_health <= 0:
+                    continue
+                var offset: Vector3 = global_position - other.global_position
+                offset.y = 0.0
+                var distance := offset.length()
+                var limit: float = CONTACT_FACTOR * (my_radius + other.contact_radius())
+                if distance >= limit:
+                    continue
+                if distance < 0.01:
+                    # Coincident units pick opposed directions from their ids, so
+                    # the pair always splits instead of moving as one.
+                    offset = Vector3(1, 0, 0) if my_id < other_id else Vector3(-1, 0, 0)
+                    distance = 0.01
+                var share := _separation_share(other)
+                if share <= 0.0:
+                    continue
+                push += offset.normalized() * ((limit - distance) * share)
     if push.length_squared() < 0.000001:
         return
-    var max_step := speed * delta * SEPARATION_STEP_FRACTION
+    var fraction := SEPARATION_STEP_FRACTION if _is_moving() else SEPARATION_YIELD_FRACTION
+    var max_step := speed * delta * fraction
     if push.length() > max_step:
         push = push.normalized() * max_step
     global_position += Vector3(push.x, 0.0, push.z)
