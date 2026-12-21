@@ -24,6 +24,7 @@ const MinimapScript = preload("res://scripts/minimap.gd")
 const NavigationScript = preload("res://scripts/navigation.gd")
 const UIKit = preload("res://scripts/ui_kit.gd")
 const PauseMenuScript = preload("res://scripts/pause_menu.gd")
+const DrillPanelScript = preload("res://scripts/drill_panel.gd")
 
 const UNIT_SCENES = {
 	"explorer": preload("res://units/explorer.tscn"),
@@ -90,6 +91,8 @@ var selection
 var camera = null
 var fog
 var minimap
+# E8: panel for a selected own drill (reserve, rate, depletion). Public for tests.
+var drill_panel = null
 var navigation
 # Autoload from project.godot; null when the manager is missing, so the slice
 # still boots and runs silent.
@@ -991,6 +994,16 @@ func _build_hud() -> void:
 	minimap.offset_bottom = -94.0
 	root.add_child(minimap)
 
+	# Drill panel sits under the status block, top left. It lives on this HUD
+	# layer, so pause and the menus hide it with the rest of the HUD.
+	drill_panel = DrillPanelScript.new()
+	drill_panel.name = "DrillPanel"
+	drill_panel.position = Vector2(16, 212)
+	drill_panel.bind(build_manager, economy)
+	root.add_child(drill_panel)
+	if selection != null:
+		selection.selection_changed.connect(_sync_drill_panel)
+
 	_refresh_hud()
 
 func _make_build_button(parent: Node, p_type: int) -> Button:
@@ -1037,9 +1050,11 @@ func _compute_rates() -> Dictionary:
 			energy_rate += ForgeScript.ENERGY_PER_SECOND
 			continue
 		if s.has_method("is_drill") and s.is_drill():
-			# A drill only draws power while it is actually extracting.
-			if s.linked_vein != null and s.linked_vein.reserve > 0 and economy.energy > 0:
-				ore_rate += s.linked_vein.extraction_rate * StructureScript.compute_extraction_multiplier(s, build_manager.structures)
+			# Same rate the economy tick applies (and the drill panel shows). A
+			# drill only draws power while it is actually extracting.
+			var rate: float = s.net_extraction_rate(economy, build_manager.structures)
+			ore_rate += rate
+			if rate > 0.0:
 				energy_rate += s.power_draw
 			continue
 		energy_rate += s.power_draw
@@ -1089,10 +1104,14 @@ func _refresh_hud() -> void:
 				count += 1
 				health += unit.current_health
 				max_health += unit.max_health
-	if count == 0:
+	if selection != null and is_instance_valid(selection) and selection.selected_structure != null and is_instance_valid(selection.selected_structure):
+		var kind: String = BUILD_LABELS.get(selection.selected_structure.type, "ESTRUCTURA")
+		_hud_selection.text = "SELECCION  ·  %s" % kind
+	elif count == 0:
 		_hud_selection.text = "SELECCION  ·  —"
 	else:
 		_hud_selection.text = "SELECCION  ·  %d UNIDADES  ·  HP %d/%d" % [count, health, max_health]
+	_sync_drill_panel()
 
 	for p_type in _build_buttons.keys():
 		var button: Button = _build_buttons[p_type]
@@ -1102,6 +1121,14 @@ func _refresh_hud() -> void:
 		var prefix := "> " if active else ""
 		button.text = "%s%s   %d" % [prefix, BUILD_LABELS[p_type], int(data.get("ore_cost", 0))]
 		button.modulate = Color(1, 1, 1, 1) if affordable or active else Color(0.62, 0.56, 0.5, 1)
+
+func _sync_drill_panel() -> void:
+	if drill_panel == null:
+		return
+	var picked = null
+	if selection != null and is_instance_valid(selection):
+		picked = selection.selected_structure
+	drill_panel.show_drill(picked)
 
 func _show_hint(message: String, seconds: float) -> void:
 	if _hud_hint == null:

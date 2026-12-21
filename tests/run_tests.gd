@@ -1,8 +1,11 @@
 extends Node
 
-# Headless test suite for the VETA E3-E7 slice.
-# Run: godot --headless --path . --scene res://tests/run_tests.tscn --quit-after 5
-# Exit code is 0 only when every case passes.
+# Headless test suite for the VETA E3-E8 slice.
+# Run: godot --headless --path . --scene res://tests/run_tests.tscn
+# Do NOT add --quit-after: it cuts the suite at a few frames, before the async
+# cases run, and that run used to exit 0 without reaching the summary.
+# Exit code is 0 only when every case passes AND the run reaches "=== SUMMARY".
+# If the engine ends the process before that (see _notification), the exit code is 2.
 
 const EconomyScript = preload("res://scripts/economy.gd")
 const BuildManagerScript = preload("res://scripts/build_manager.gd")
@@ -26,8 +29,19 @@ var _passes: int = 0
 var _failures: int = 0
 var _last_died_unit = null
 
+var _finished: bool = false
+
+# Guard. OS.set_exit_code does not exist in Godot 4.7.2 (GDScript parse error),
+# so the guard is this: when the engine ends the process before the summary
+# (e.g. --quit-after cuts the run at a few frames), the root node receives
+# NOTIFICATION_EXIT_TREE while _finished is still false, and quit(2) becomes the
+# exit code. Verified: --quit-after 5 exits 2; a finished run exits 0 or 1.
+func _notification(what: int) -> void:
+    if what == NOTIFICATION_EXIT_TREE and not _finished and get_tree() != null:
+        get_tree().quit(2)
+
 func _ready() -> void:
-    print("=== VETA E7 test suite ===")
+    print("=== VETA E8 test suite ===")
     _test_economy()
     _test_combat_damage_and_death()
     _test_forge_destruction_game_over()
@@ -60,7 +74,11 @@ func _ready() -> void:
     await _test_settings_apply_and_persist()
     await _test_restart_clean_game()
     await _test_end_screen_retry_and_menu()
+    _test_drill_rate_shared()
+    await _test_drill_panel()
+    await _test_selection_structures()
     print("=== SUMMARY: %d passed, %d failed ===" % [_passes, _failures])
+    _finished = true
     get_tree().paused = false
     await get_tree().process_frame
     get_tree().quit(0 if _failures == 0 else 1)
@@ -420,6 +438,149 @@ func _test_hud_net_rates() -> void:
     _assert(main._hud_energy.text == "200" and main._hud_energy_rate.text == "+5.0/s", "HUD energy line shows amount and net rate")
     _assert("OLEADA" in main._hud_wave.text, "HUD shows the wave countdown")
     main.queue_free()
+
+# --- E8 drill panel and structure selection -----------------------------
+
+func _player_drill(main) -> Node:
+    for s in main.build_manager.structures:
+        if is_instance_valid(s) and s.has_method("is_drill") and s.is_drill() and s.team == 0:
+            return s
+    return null
+
+func _test_drill_rate_shared() -> void:
+    print("-- drill rate (shared) --")
+    var economy = EconomyScript.new()
+    var vein = OreVeinScript.new()
+    vein.reserve = 600
+    vein.extraction_rate = 2.0
+    var drill = StructureScript.new(StructureScript.Type.DRILL, vein)
+    drill.placement = Vector3.ZERO
+    var relay = StructureScript.new(StructureScript.Type.RELAY)
+    relay.placement = Vector3(5, 0, 0)
+    var refinery = StructureScript.new(StructureScript.Type.REFINERY)
+    refinery.placement = Vector3(3, 0, 0)
+
+    _assert(is_equal_approx(drill.net_extraction_rate(economy, [drill, relay]), 2.0), "in-network drill rate is the vein rate x 1.0")
+    _assert(is_equal_approx(drill.net_extraction_rate(economy, [drill]), 1.0), "out-of-network drill runs at 50%")
+    _assert(is_equal_approx(drill.net_extraction_rate(economy, [drill, relay, refinery]), 3.0), "a refinery in radius multiplies the drill rate by 1.5")
+    economy.energy = 0
+    _assert(drill.net_extraction_rate(economy, [drill, relay]) == 0.0, "a drill without energy has rate 0")
+    economy.energy = 200
+    vein.reserve = 0
+    _assert(drill.net_extraction_rate(economy, [drill, relay]) == 0.0, "an empty vein has rate 0")
+    vein.reserve = 600
+    economy.ore = 0
+    drill.process_tick(1.0, economy, [drill, relay])
+    _assert(economy.ore == 2, "the economy tick grants the same rate the panel shows")
+
+    drill.free()
+    relay.free()
+    refinery.free()
+    vein.free()
+    economy.free()
+
+func _test_drill_panel() -> void:
+    print("-- drill panel --")
+    var main = MAIN_SCENE.instantiate()
+    add_child(main)
+    await get_tree().process_frame
+    var drill = _player_drill(main)
+    var panel = main.drill_panel
+    _assert(drill != null and panel != null, "the world has a player drill and a drill panel")
+    if drill == null or panel == null:
+        main.queue_free()
+        return
+
+    _assert(not panel.visible, "the drill panel stays hidden with nothing selected")
+    var vein = drill.linked_vein
+    vein.reserve = 600
+    vein.extraction_rate = 2.0
+    main.selection.select_structure(drill)
+    _assert(panel.visible, "selecting a drill shows the panel")
+    _assert(panel.reserve_label.text == "600", "the panel shows the vein reserve")
+    _assert(panel.rate_label.text == "2.0 mena/s", "the panel shows the real extraction rate")
+    _assert(panel.time_label.text == "05:00", "reserve 600 at 2.0/s depletes in 05:00")
+    _assert(panel.format_mmss(125.0) == "02:05", "mm:ss formats seconds with two digits")
+
+    main.build_manager.place_structure(StructureScript.Type.REFINERY, Vector3(-33, 0, 3), null, 0, true)
+    panel.refresh_now()
+    _assert(panel.rate_label.text == "3.0 mena/s" and panel.time_label.text == "03:20", "a refinery in radius raises the rate and shortens the depletion")
+
+    main.economy.energy = 0
+    panel.refresh_now()
+    _assert(panel.rate_label.text == "0.0 mena/s" and panel.time_label.text == "—", "without energy the rate is 0 and the time is an em dash")
+    _assert("energ" in panel.status_label.text.to_lower(), "the panel says the drill has no energy")
+    main.economy.energy = 200
+
+    # Out of network: the anchor moves beyond every relay, refinery and forge radius.
+    drill.placement = Vector3(0, 0, 45)
+    drill.global_position = Vector3(0, 0, 45)
+    panel.refresh_now()
+    _assert(panel.rate_label.text == "1.0 mena/s", "an out-of-network drill shows the 50% rate")
+    _assert("fuera de red" in panel.status_label.text.to_lower(), "the panel says the drill is out of network")
+    drill.placement = Vector3(-30, 0, 0)
+    drill.global_position = Vector3(-30, 0, 0)
+
+    vein.reserve = 0
+    panel.refresh_now()
+    _assert(panel.reserve_label.text == "0" and panel.time_label.text == "agotada", "a depleted vein shows reserve 0 and agotada")
+
+    vein.reserve = 600
+    vein.extraction_rate = 2.0
+    panel.refresh_now()
+    vein.reserve = 300
+    panel._process(0.25)
+    _assert(panel.reserve_label.text == "600", "the panel holds its values between 2 Hz refreshes")
+    panel._process(0.3)
+    _assert(panel.reserve_label.text == "300", "the panel refreshes after 0.5 s (2 Hz)")
+
+    main.pause_game()
+    _assert(not panel.is_visible_in_tree(), "pause hides the drill panel")
+    main.resume_game()
+    _assert(panel.is_visible_in_tree(), "resume brings the drill panel back")
+
+    main.selection.select_units([])
+    _assert(not panel.visible, "deselecting hides the drill panel")
+    main.queue_free()
+    await get_tree().process_frame
+
+func _test_selection_structures() -> void:
+    print("-- structure selection --")
+    var main = MAIN_SCENE.instantiate()
+    add_child(main)
+    await get_tree().process_frame
+    var drill = _player_drill(main)
+    var tank = main.get_node_or_null("World/PlayerTank")
+    var cam = main.camera
+    _assert(drill != null and tank != null and cam != null, "the world has a drill, a player tank and a camera")
+    if drill == null or tank == null or cam == null:
+        main.queue_free()
+        return
+
+    var pick = drill.get_node_or_null("Pick")
+    _assert(pick is StaticBody3D and pick.collision_layer == 1, "structures carry a pick body on the cursor layer")
+
+    var drill_screen: Vector2 = cam.unproject_position(drill.global_position + Vector3(0, 2.0, 0))
+    main.selection._select_at(drill_screen)
+    _assert(main.selection.selected_structure == drill, "clicking an own drill selects it")
+    _assert(main.selection.selected_units.is_empty(), "a selected structure holds no units")
+
+    var tank_screen: Vector2 = cam.unproject_position(tank.global_position + Vector3(0, 1.0, 0))
+    main.selection._select_at(tank_screen)
+    _assert(main.selection.selected_units == [tank] and main.selection.selected_structure == null, "clicking a unit still selects the unit and drops the structure")
+
+    main.selection._select_at(drill_screen)
+    var ground: Vector2 = cam.unproject_position(Vector3(-50, 0, -50))
+    main.selection._select_at(ground)
+    _assert(main.selection.selected_structure == null and main.selection.selected_units.is_empty(), "clicking empty ground clears the selection")
+
+    main.selection.select_units([tank])
+    main.selection._issue_order(drill_screen, false)
+    _assert(tank.has_move_target and absf(tank.move_target.y) < 0.01, "a right-click on a structure orders the ground under the cursor")
+    _assert(main.selection.selected_units == [tank] and main.selection.selected_structure == null, "a right-click on a structure does not select it")
+
+    main.queue_free()
+    await get_tree().process_frame
 
 # --- audio ---------------------------------------------------------------
 

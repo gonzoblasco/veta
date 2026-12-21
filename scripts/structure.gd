@@ -82,6 +82,26 @@ func _init(p_type: int = Type.DRILL, p_vein = null):
 func _ready() -> void:
     add_to_group("structure")
     _build_visual()
+    _build_pick()
+
+# Clickable footprint for selection. It sits on the cursor layer (1) like units,
+# because fog_of_war.gd writes the layer of every structure pick (1 when visible,
+# 0 when a hidden enemy). Selection recognises it by its collider, and orders
+# treat a structure hit as ground, so right-clicking a structure still orders
+# the ground under the cursor.
+func _build_pick() -> void:
+    var pick := StaticBody3D.new()
+    pick.name = "Pick"
+    pick.collision_layer = 1
+    pick.collision_mask = 0
+    var shape := CollisionShape3D.new()
+    shape.name = "Shape"
+    var box_shape := BoxShape3D.new()
+    box_shape.size = Vector3(4.4, 6.5, 4.4)
+    shape.shape = box_shape
+    shape.position.y = 3.25
+    pick.add_child(shape)
+    add_child(pick)
 
 func provides_network() -> bool:
     return type == Type.RELAY or type == Type.SOLAR or type == Type.FORGE
@@ -122,6 +142,17 @@ static func compute_extraction_multiplier(drill: Structure, structures: Array) -
                 break
     return mult
 
+# Net extraction rate of this drill in mena/s, network and refinery multiplier
+# included. The economy tick and the drill panel both read it, so the HUD can
+# never show a rate the economy does not apply. 0 when the vein is empty or the
+# drill has no energy to run.
+func net_extraction_rate(economy, structures: Array) -> float:
+    if not is_drill() or linked_vein == null or linked_vein.reserve <= 0:
+        return 0.0
+    if economy.energy <= 0 and power_draw < 0.0:
+        return 0.0
+    return linked_vein.extraction_rate * compute_extraction_multiplier(self, structures)
+
 func process_tick(delta: float, economy, structures: Array) -> void:
     match type:
         Type.DRILL:
@@ -130,13 +161,11 @@ func process_tick(delta: float, economy, structures: Array) -> void:
             _tick_power(delta, economy)
 
 func _tick_drill(delta: float, economy, structures: Array) -> void:
-    if linked_vein == null or linked_vein.reserve <= 0:
+    # Empty vein or no energy both give rate 0: nothing is extracted.
+    var rate: float = net_extraction_rate(economy, structures)
+    if rate <= 0.0:
         return
-    # A drill with no energy available does not extract.
-    if economy.energy <= 0 and power_draw < 0.0:
-        return
-    var mult: float = compute_extraction_multiplier(self, structures)
-    _ore_accum += linked_vein.extraction_rate * delta * mult
+    _ore_accum += rate * delta
     var granted := int(_ore_accum)
     if granted > 0:
         _ore_accum -= float(granted)

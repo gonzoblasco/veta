@@ -10,10 +10,12 @@ primitivas y materiales planos en código: no hay assets externos.
 
 - **Motor:** Godot 4.7.2 (GDScript, sin plugins).
 - **Estado:** P0 del corte E3 completo; E4 (niebla + minimapa), E5 (navegación),
-  E6 (audio sintetizado) y E7 (menú, pausa y ajustes) implementados. Deuda
-  conocida al final.
+  E6 (audio sintetizado) y E7 (menú, pausa y ajustes) implementados. E8 (panel
+  de pozo y banco de medición) implementado; la medición está en
+  `docs/medidas/e8-bench.md`. Deuda conocida al final.
 - **Documentos:** `docs/E3-SLICE.md` (alcance), `docs/E4-FOG-MINIMAP.md` (niebla y
   minimapa), `docs/E5-NAVIGATION.md` (navegación), `docs/E6-AUDIO.md` (audio),
+  `docs/E8-READABLE-DRILL-BASELINE.md` (panel de pozo y línea base medida),
   `docs/E7-MENUS.md` (menú, pausa y ajustes), `docs/BRIEF-GRAFICO.md` (dirección
   de arte).
 
@@ -55,7 +57,7 @@ no tiene mundo instanciado y la pausa detiene el árbol completo.
 | Paneo | `WASD` / flechas, o mouse en el borde de la pantalla |
 | Zoom | rueda del mouse (25–90 m de altura) |
 | Girar cámara | `Q` / `E` en pasos de 90° |
-| Seleccionar | clic izquierdo sobre una unidad |
+| Seleccionar | clic izquierdo sobre una unidad, o sobre una estructura propia (muestra el panel del pozo) |
 | Selección múltiple | arrastrar con clic izquierdo (caja visible) |
 | Mover | clic derecho sobre el terreno |
 | Ataque-move | `Shift` + clic derecho |
@@ -112,6 +114,14 @@ ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
   overlay es un plano texturizado sobre el terreno y bajo el HUD; las unidades y
   estructuras enemigas se ocultan (y dejan de ser cliqueables) fuera de la
   visión. La exploración es acumulativa: lo ya visto queda en penumbra.
+- **Panel de pozo** (`scripts/drill_panel.gd`, E8): al seleccionar un pozo propio
+  muestra reserva de la veta, tasa real de extracción en mena/s y el tiempo
+  hasta agotarla (`mm:ss`). La tasa sale de `Structure.net_extraction_rate`, la
+  misma función que usa el tick de economía. Sin energía la tasa es 0, el tiempo
+  es `—` y el panel dice por qué; con la veta vacía dice `agotada`. Se refresca a
+  2 Hz y se oculta sin pozo seleccionado, en la pausa y en los menús. Seleccionar
+  una estructura es solo un clic: no hay caja ni órdenes para estructuras, y un
+  clic derecho sobre un pozo manda la orden al suelo bajo el cursor.
 - **Minimapa** (`scripts/minimap.gd`): panel de 220×220 abajo a la derecha, sobre
   el catálogo de construcción. Render propio con `SubViewport` y cámara
   ortográfica cenital sobre el mismo mundo, más blips de facción para vetas,
@@ -144,7 +154,24 @@ ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
 timeout 180 godot --headless --path . --scene res://tests/run_tests.tscn
 ```
 
-Suite headless con 211 casos: economía, extracción y agotamiento, costos,
+**No agregar `--quit-after`.** Ese flag corta la suite a unos pocos frames, antes
+de los casos async (navegación, shell, ajustes), y la corrida incompleta no es
+verde. El runner tiene un guard: si el proceso termina antes de llegar a
+`=== SUMMARY`, sale con código 2. Verificado con `--quit-after 5`: sale con
+código 2 y sin línea SUMMARY (134 PASS parciales).
+
+Con el comando correcto y escritura en `user://` (fuera de un sandbox que la
+bloquee), la corrida completa sale con código 0 y `=== SUMMARY: 243 passed,
+0 failed ===`. Bajo sandbox sin escritura en `user://`, los dos casos de ajustes
+fallan porque no pueden escribir `settings.cfg`.
+
+Suite headless con 243 casos: 211 de E3–E7 más 32 de E8. Los de E8 son la tasa
+compartida del pozo (red, refinería, sin energía, veta vacía, tick de economía),
+el panel de pozo (reserva, tasa, `05:00` con 600 a 2,0/s, refinería, sin energía,
+fuera de red, `agotada`, refresco a 2 Hz, pausa y deselección) y la selección de
+estructuras propias por clic (las unidades siguen igual; un clic derecho sobre el
+pozo da la orden al suelo). Los de E3–E7 cubren economía, extracción y
+agotamiento, costos,
 validación de colocación, daño/muerte, victoria/derrota, oleadas, movimiento,
 cámara (clamp de zoom y foco), grupos de control, colisión pickable, tasas del
 HUD, niebla (celdas visibles, exploradas y lejanas, enemigos ocultos), minimapa
@@ -177,8 +204,36 @@ repetidora, el escuadrón seleccionado, la veta con su pozo, el cráter, la nieb
 sobre el este sin explorar y el minimapa abajo a la derecha. La cámara jugable
 arranca a 68 m y el jugador decide dónde mirar.
 
+## Banco de medición (E8)
+
+```bash
+godot --path . --scene res://scenes/bench.tscn
+```
+
+`scenes/bench.tscn` corre el mundo real (`main.tscn`) con 50, 100 y 200 unidades
+(mitad propias, mitad enemigas, sin combate ni oleadas). Mueve a todas y las
+mantiene en movimiento 20 s: mide fps promedio y p1 (1% peor), y después la
+latencia de 100 órdenes por N, desde la llamada a `order_move` hasta el primer
+frame de física con la unidad desplazada. El hardware (chip, RAM, renderer,
+versión de Godot, vsync y refresco de pantalla) lo lee el propio bench en runtime
+y lo escribe en `docs/medidas/e8-bench.md`, junto con la tabla cruda.
+
+Necesita ventana y GPU: en `--headless` sale con código 2 y un error explícito,
+igual que `capture.tscn`. Para una prueba rápida de que corre, sin escribir el
+informe: `godot --path . --scene res://scenes/bench.tscn -- --duration=3`.
+
+Solo el informe de 20 s es una medición. Ver `docs/medidas/e8-bench.md` para la
+máquina, la tabla y las limitaciones.
+
 ## Límites conocidos
 
+- Bench: la latencia de orden es del lado del juego; no incluye el driver de audio
+  ni el monitor. El slice no tiene hook de audio para órdenes, así que esa
+  latencia no se mide. Con vsync activo el fps promedio queda limitado por el
+  refresco del monitor; el dato que informa el bench es el p1.
+- Test de navegación «baked path around the pit»: depende del orden de la suite.
+  Con los tests de E8 antes de él, el mapa devuelve un camino directo; con E8 al
+  final de `run_tests.gd`, pasa. La causa no está aislada.
 - Audio: sin sonido posicional 3D, voces ni música dinámica por capas. La mezcla
   no está masterizada. Los ajustes solo cubren Master/Música/SFX.
 - Shell E7: sin campaña, guardado de partida, opciones gráficas, remapeo de teclas

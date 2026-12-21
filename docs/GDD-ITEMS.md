@@ -1,23 +1,23 @@
 # VETA — GDD vs. juego (E1)
 
-Tabla generada con `plugins/fabrica/skills/juego/scripts/gdd-items.py` desde `docs/GDD.md`. Una fila por requisito; Estado, Evidencia y Turno se completan al construir. Las filas con `?` se tipan a mano.
+Tabla generada con `plugins/fabrica/skills/juego/scripts/gdd-items.py` desde `docs/GDD.md`. Una fila por requisito; Estado, Evidencia y Turno se completan al construir. Estados: `verificado` (corrido y citado), `parcial`, `sin probar`, `no cumple`. Las filas con `?` se tipan a mano.
 
 | Id | Sección | Ítem del GDD | Tipo | Cifras a verificar | Estado | Evidencia | Turno |
 |---|---|---|---|---|---|---|---|
-| G01 | 2. Bucle central | **Explorar** vetas, respiraderos térmicos y ruinas. | ? | — | | | |
-| G02 | 2. Bucle central | **Reclamar** una veta con un pozo y conectarla a la red. | ? | — | | | |
-| G03 | 2. Bucle central | **Sostener** la economía: energía para extraer y construir, mena para producir. | ? | — | | | |
-| G04 | 2. Bucle central | **Producir** una composición que responda a lo que el enemigo mina. | ? | — | | | |
-| G05 | 2. Bucle central | **Combatir**; los restos quedan y alimentan la economía de chatarra. | ? | — | | | |
-| G06 | 2. Bucle central | **Expandir o morir**: las vetas se agotan y empujan la guerra al centro. | ? | — | | | |
-| G07 | 5. Recursos y economía | **La distancia cuesta.** Una veta lejos de la red pierde rendimiento; se recupera con repetidoras o fábricas de campo. | ? | — | | | |
-| G08 | 5. Recursos y economía | Cortar una línea es una jugada. | ? | — | | | |
-| G09 | 5. Recursos y economía | **La reserva se ve.** Al seleccionar un pozo, el HUD muestra reserva, tasa y tiempo de agotamiento. | HUD | — | | | |
-| G10 | 5. Recursos y economía | **Nada es gratis.** Ningún recurso nace de un contador pasivo sin territorio ni riesgo; la solar existe, pero es débil. | ? | — | | | |
-| G11 | 5. Recursos y economía | **Los restos duran** 60–90 s; recolectarlos compite con avanzar. | ? | 60, 90 | | | |
-| G12 | 5. Recursos y economía | **La minería deforma:** cada veta agotada deja una fosa navegable. | ? | — | | | |
-| G13 | 7. Pilares y criterios medibles | **La economía es el mapa:** toda partida 1v1 se resuelve en 18–35 minutos con tres vetas iniciales por jugador. | ? | 18, 35 | | | |
-| G14 | 7. Pilares y criterios medibles | **Cada recurso cuenta una historia:** la chatarra de una escaramuza de 10 unidades financia al menos el 30% de la siguiente ola. | ? | 10, 30 | | | |
-| G15 | 7. Pilares y criterios medibles | **Nada oculto:** toda mina muestra reserva, tasa y agotamiento; toda derrota explica su causa en pantalla. | ? | — | | | |
-| G16 | 7. Pilares y criterios medibles | **Respuesta inmediata:** cada orden produce animación y sonido en ≤150 ms; 60 fps con 200 unidades en el hardware objetivo declarado. | ? | 150, 60, 200 | | | |
-| G17 | 7. Pilares y criterios medibles | **Se enseña jugando:** la primera misión encadena veta → red → fábrica → escaramuza → chatarra, sin tablero de reglas previo. | ? | — | | | |
+| G01 | 2. Bucle central | **Explorar** vetas, respiraderos térmicos y ruinas. | ? | — | parcial | Explorador + niebla de guerra con celdas visibles/exploradas (tests `-- fog of war --`, suite 243/0). Respiraderos térmicos y ruinas no existen en el juego. | E8 |
+| G02 | 2. Bucle central | **Reclamar** una veta con un pozo y conectarla a la red. | ? | — | verificado | Veta → pozo → red: tests de colocación y de red en `_test_economy`, `_test_build_placement_validation` y `net_extraction_rate` (rate 2,0 en red). Suite 243/0. | E8 |
+| G03 | 2. Bucle central | **Sostener** la economía: energía para extraer y construir, mena para producir. | ? | — | parcial | Energía necesaria para extraer (tasa 0 sin energía, test del panel) y mena gastada al construir (costos, `_test_economy`). Producir unidades con mena: no verificado. | E8 |
+| G04 | 2. Bucle central | **Producir** una composición que responda a lo que el enemigo mina. | ? | — | sin probar | No verifiqué que exista producción de unidades que responda a la composición enemiga. | E8 |
+| G05 | 2. Bucle central | **Combatir**; los restos quedan y alimentan la economía de chatarra. | ? | — | sin probar | `unit.die()` hace `queue_free()`: no hay restos ni chatarra en el código leído. | E8 |
+| G06 | 2. Bucle central | **Expandir o morir**: las vetas se agotan y empujan la guerra al centro. | ? | — | parcial | La veta se agota y alerta `VETA AGOTADA` (test «small vein depleted after extraction»). Que el agotamiento empuje la guerra al centro: sin probar. | E8 |
+| G07 | 5. Recursos y economía | **La distancia cuesta.** Una veta lejos de la red pierde rendimiento; se recupera con repetidoras o fábricas de campo. | ? | — | parcial | Fuera de red rinde 50% y con repetidora 100% (tests `net_extraction_rate`: 1,0 vs 2,0; refinería 3,0). Fábricas de campo no existen. | E8 |
+| G08 | 5. Recursos y economía | Cortar una línea es una jugada. | ? | — | sin probar | No hay prueba de cortar una línea ni de su efecto. | E8 |
+| G09 | 5. Recursos y economía | **La reserva se ve.** Al seleccionar un pozo, el HUD muestra reserva, tasa y tiempo de agotamiento. | HUD | — | verificado | Panel de pozo: reserva, tasa y mm:ss (05:00 con 600 a 2,0/s; 03:20 con refinería; «agotada»; sin energía; fuera de red), 2 Hz, oculto en pausa/deselección. Tests E8, suite 243/0. Sin captura visual: el layout no está verificado. | E8 |
+| G10 | 5. Recursos y economía | **Nada es gratis.** Ningún recurso nace de un contador pasivo sin territorio ni riesgo; la solar existe, pero es débil. | ? | — | parcial | Solar da +15 energía (test «energy after solar tick»). Que sea «débil» es balance: sin medir. | E8 |
+| G11 | 5. Recursos y economía | **Los restos duran** 60–90 s; recolectarlos compite con avanzar. | ? | 60, 90 | sin probar | No hay restos en el juego. | E8 |
+| G12 | 5. Recursos y economía | **La minería deforma:** cada veta agotada deja una fosa navegable. | ? | — | sin probar | Existe una fosa central fija con navegación que la rodea; la fosa por veta agotada no existe. | E8 |
+| G13 | 7. Pilares y criterios medibles | **La economía es el mapa:** toda partida 1v1 se resuelve en 18–35 minutos con tres vetas iniciales por jugador. | ? | 18, 35 | sin probar | No se midió ninguna partida completa; la duración 18–35 min no tiene datos. | E8 |
+| G14 | 7. Pilares y criterios medibles | **Cada recurso cuenta una historia:** la chatarra de una escaramuza de 10 unidades financia al menos el 30% de la siguiente ola. | ? | 10, 30 | sin probar | Depende de restos y chatarra (G05/G11), que no existen. | E8 |
+| G15 | 7. Pilares y criterios medibles | **Nada oculto:** toda mina muestra reserva, tasa y agotamiento; toda derrota explica su causa en pantalla. | ? | — | verificado | Derrota/victoria muestran la causa (tests «game_over shows the defeat cause», «victory screen states the cause») y el panel de pozo muestra reserva, tasa y agotamiento de pozos propios (G09). Alcance: pozos propios, no los del enemigo. | E8 |
+| G16 | 7. Pilares y criterios medibles | **Respuesta inmediata:** cada orden produce animación y sonido en ≤150 ms; 60 fps con 200 unidades en el hardware objetivo declarado. | ? | 150, 60, 200 | no cumple (fps) | `docs/medidas/e8-bench.md`, Apple M4/24 GB, Godot 4.7.2, metal, vsync 100 Hz, exploradores sin combate: 200 unidades → 99,9 fps promedio (capado por vsync, no mide capacidad), p1 = 46,5 fps (<60). Latencia de orden en juego: p50 19,8 ms, p95 20,3 ms (1 frame; ≤150 ms); sin latencia de driver de audio ni monitor, y no existe hook de audio para órdenes. | E8 |
+| G17 | 7. Pilares y criterios medibles | **Se enseña jugando:** la primera misión encadena veta → red → fábrica → escaramuza → chatarra, sin tablero de reglas previo. | ? | — | sin probar | No hay misión tutorial. | E8 |

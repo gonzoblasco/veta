@@ -22,8 +22,13 @@ const GROUP_SPREAD_RADIUS := 1.5
 const GOLDEN_ANGLE := 2.399963229728653
 const OWN_COLOR := Color("#D9A21B")
 const ENEMY_COLOR := Color("#D9432F")
+# Physics layer of the cursor rays: units, structure picks and terrain.
+const UNIT_LAYER := 1
 
 var selected_units: Array = []
+# Own structure picked by click (E8). Structures take no orders, so while one
+# is selected selected_units stays empty.
+var selected_structure = null
 var groups: Dictionary = {}
 var camera: Camera3D = null
 var input_enabled: bool = true
@@ -139,15 +144,25 @@ func _get_camera() -> Camera3D:
 	camera = get_viewport().get_camera_3d()
 	return camera
 
-func _ray_hit(screen_pos: Vector2) -> Dictionary:
+func _ray_hit(screen_pos: Vector2, mask: int = UNIT_LAYER) -> Dictionary:
 	var cam := _get_camera()
 	if cam == null:
 		return {}
 	var from := cam.project_ray_origin(screen_pos)
 	var to := from + cam.project_ray_normal(screen_pos) * 2000.0
-	var query := PhysicsRayQueryParameters3D.create(from, to)
+	var query := PhysicsRayQueryParameters3D.create(from, to, mask)
 	query.collide_with_areas = true
 	return get_world_3d().direct_space_state.intersect_ray(query)
+
+# The structure a collider belongs to (any team), or null. Walks up from the
+# Pick body to its Structure node.
+func _structure_from_collider(node: Node) -> Node:
+	var current := node
+	while current != null:
+		if current.is_in_group("structure"):
+			return current
+		current = current.get_parent()
+	return null
 
 func _unit_from_collider(node: Node) -> Node:
 	var current := node
@@ -175,17 +190,31 @@ func _select_area(from: Vector2, to: Vector2) -> void:
 	_set_selection(picked)
 
 func _select_at(screen_pos: Vector2) -> void:
-	var hit := _ray_hit(screen_pos)
-	if hit.is_empty():
-		_set_selection([])
-		return
+	var hit := _ray_hit(screen_pos, UNIT_LAYER)
 	var unit := _unit_from_collider(hit.get("collider"))
 	if unit != null and unit.team == 0 and unit.current_health > 0:
 		_set_selection([unit])
-	else:
+		return
+	var structure := _structure_from_collider(hit.get("collider"))
+	if structure != null and structure.team == 0:
+		select_structure(structure)
+		return
+	_set_selection([])
+
+# Selects one own structure (click only, no box, no orders). Passing null or a
+# freed node clears the selection.
+func select_structure(structure: Node) -> void:
+	if structure == null or not is_instance_valid(structure):
 		_set_selection([])
+		return
+	selected_units = []
+	selected_structure = structure
+	_update_rings()
+	selection_changed.emit()
+	print("Selection: structure %s" % String(structure.name))
 
 func _set_selection(units: Array) -> void:
+	selected_structure = null
 	selected_units = units
 	_update_rings()
 	selection_changed.emit()
@@ -203,34 +232,41 @@ func _update_rings() -> void:
 		if is_instance_valid(ring):
 			ring.queue_free()
 	_rings.clear()
+	if selected_structure != null and is_instance_valid(selected_structure):
+		_add_ring(selected_structure, OWN_COLOR, 3.0, 3.4)
 	for unit in selected_units:
 		if not is_instance_valid(unit):
 			continue
-		var ring := MeshInstance3D.new()
-		ring.name = "SelectionRing"
-		var torus := TorusMesh.new()
-		torus.inner_radius = 1.45
-		torus.outer_radius = 1.9
-		torus.rings = 24
-		torus.ring_segments = 6
-		ring.mesh = torus
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = OWN_COLOR if unit.team == 0 else ENEMY_COLOR
-		ring.material_override = mat
-		ring.position.y = 0.08
-		unit.add_child(ring)
-		_rings.append(ring)
+		_add_ring(unit, OWN_COLOR if unit.team == 0 else ENEMY_COLOR, 1.45, 1.9)
+
+func _add_ring(owner_node: Node, color: Color, inner: float, outer: float) -> void:
+	var ring := MeshInstance3D.new()
+	ring.name = "SelectionRing"
+	var torus := TorusMesh.new()
+	torus.inner_radius = inner
+	torus.outer_radius = outer
+	torus.rings = 24
+	torus.ring_segments = 6
+	ring.mesh = torus
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	ring.material_override = mat
+	ring.position.y = 0.08
+	owner_node.add_child(ring)
+	_rings.append(ring)
 
 # --- orders ---------------------------------------------------------------
 
 func _issue_order(screen_pos: Vector2, attack_move: bool) -> void:
 	if selected_units.is_empty():
 		return
-	var hit := _ray_hit(screen_pos)
+	var hit := _ray_hit(screen_pos, UNIT_LAYER)
 	var target_unit: Node = null
 	var point := Vector3.ZERO
-	if not hit.is_empty():
+	# A structure pick is not a destination: the order goes to the ground under
+	# the cursor, as it did before structures were clickable.
+	if not hit.is_empty() and _structure_from_collider(hit.get("collider")) == null:
 		var collided := _unit_from_collider(hit.get("collider"))
 		if collided != null and collided.team != 0:
 			target_unit = collided
