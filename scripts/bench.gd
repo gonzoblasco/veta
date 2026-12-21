@@ -17,6 +17,14 @@ extends Node
 # A short run only checks that it works; it does not write the report:
 #   godot --path . --scene res://scenes/bench.tscn -- --duration=3
 #
+# Vsync: by default the window keeps the project's vsync. `-- --vsync=off` turns
+# vsync off and removes the max_fps cap, so the numbers show what the machine
+# can do instead of the monitor's refresh rate. Each mode writes its block to
+# RAW_PATH; the report shows one table per mode, labelled with the vsync mode
+# read at runtime. Run both modes to fill the report:
+#   godot --path . --scene res://scenes/bench.tscn
+#   godot --path . --scene res://scenes/bench.tscn -- --vsync=off
+#
 # Limits the report states: the latency is game-side only (no audio driver, no
 # monitor). There is no audio hook for orders in the slice, so audio latency is
 # not measured. Enemy AI waves are disabled so the population stays at N.
@@ -30,11 +38,14 @@ const LATENCY_MAX_FRAMES := 120
 const LEG_DISTANCE := 86.0
 const OUTPUT_DIR := "res://docs/medidas"
 const OUTPUT_PATH := "res://docs/medidas/e8-bench.md"
+const RAW_PATH := "res://docs/medidas/e8-bench-raw.json"
+const VSYNC_MODES := ["on", "off"]
 const UNIT_TYPE := "explorer"
 # DisplayServer.VSyncMode, in enum order.
 const VSYNC_NAMES := ["disabled", "enabled", "adaptive", "mailbox"]
 
 var duration: float = DEFAULT_DURATION
+var vsync_arg: String = "on"
 
 func _ready() -> void:
 	if DisplayServer.get_name() == "headless":
@@ -42,6 +53,14 @@ func _ready() -> void:
 		get_tree().quit(2)
 		return
 	duration = _parse_duration()
+	vsync_arg = _parse_vsync()
+	if vsync_arg == "":
+		printerr("ERROR: --vsync takes on or off.")
+		get_tree().quit(2)
+		return
+	if vsync_arg == "off":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = 0
 	_run()
 
 func _parse_duration() -> float:
@@ -49,6 +68,14 @@ func _parse_duration() -> float:
 		if arg.begins_with("--duration="):
 			return maxf(float(arg.trim_prefix("--duration=")), 0.5)
 	return DEFAULT_DURATION
+
+# "on" keeps the project vsync; "off" disables it. Anything else is "" (refused).
+func _parse_vsync() -> String:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--vsync="):
+			var value := arg.trim_prefix("--vsync=")
+			return value if value in VSYNC_MODES else ""
+	return "on"
 
 func _run() -> void:
 	var env := _environment()
@@ -278,52 +305,66 @@ func _sysctl(key: String) -> String:
 
 # --- report -----------------------------------------------------------------
 
+func _load_raw() -> Dictionary:
+	if not FileAccess.file_exists(RAW_PATH):
+		return {}
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(RAW_PATH))
+	return parsed if parsed is Dictionary else {}
+
+func _save_raw(raw: Dictionary) -> void:
+	var f := FileAccess.open(RAW_PATH, FileAccess.WRITE)
+	if f == null:
+		printerr("ERROR: cannot write %s (error %d)" % [RAW_PATH, FileAccess.get_open_error()])
+		return
+	f.store_string(JSON.stringify(raw, "  ") + "\n")
+	f.close()
+
 func _write_report(env: Dictionary, rows: Array) -> void:
+	var raw := _load_raw()
+	raw[vsync_arg] = {"env": env, "rows": rows, "duration": duration}
+	_save_raw(raw)
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUTPUT_DIR))
 	var f := FileAccess.open(OUTPUT_PATH, FileAccess.WRITE)
 	if f == null:
 		printerr("ERROR: cannot write %s (error %d)" % [OUTPUT_PATH, FileAccess.get_open_error()])
 		return
+	var first_env: Dictionary = env
+	for mode in VSYNC_MODES:
+		if raw.has(mode):
+			first_env = raw[mode]["env"]
+			break
 	var lines: PackedStringArray = []
 	lines.append("# E8 — Banco de medición (bench.tscn)")
 	lines.append("")
-	lines.append("Generado por `scenes/bench.tscn` con `scripts/bench.gd`. Comando:")
+	lines.append("Generado por `scenes/bench.tscn` con `scripts/bench.gd`. Comandos (una corrida por modo):")
 	lines.append("")
 	lines.append("```bash")
 	lines.append("godot --path . --scene res://scenes/bench.tscn")
+	lines.append("godot --path . --scene res://scenes/bench.tscn -- --vsync=off")
 	lines.append("```")
+	lines.append("")
+	lines.append("Los datos crudos de cada modo están en `docs/medidas/e8-bench-raw.json`.")
 	lines.append("")
 	lines.append("## Hardware y entorno (leído en runtime)")
 	lines.append("")
 	lines.append("| Campo | Valor |")
 	lines.append("|---|---|")
-	lines.append("| Chip | %s |" % env["chip"])
-	lines.append("| Modelo (hw.model) | %s |" % env["model"])
-	lines.append("| RAM | %s |" % env["ram"])
-	lines.append("| SO | %s |" % env["os"])
-	lines.append("| Godot | %s |" % env["godot"])
-	lines.append("| Renderer | %s |" % env["renderer"])
-	lines.append("| Driver de render | %s |" % env["driver"])
-	lines.append("| Display driver | %s |" % env["display"])
-	lines.append("| Vsync (modo de ventana) | %s |" % env["vsync"])
-	lines.append("| Refresco de pantalla | %s Hz |" % str(env["refresh_hz"]))
-	lines.append("| Ventana | %s |" % env["window"])
-	lines.append("| max_fps / physics ticks | %d / %d |" % [env["max_fps"], env["physics_tps"]])
-	lines.append("| Driver de audio | %s |" % env["audio_driver"])
+	lines.append("| Chip | %s |" % first_env["chip"])
+	lines.append("| Modelo (hw.model) | %s |" % first_env["model"])
+	lines.append("| RAM | %s |" % first_env["ram"])
+	lines.append("| SO | %s |" % first_env["os"])
+	lines.append("| Godot | %s |" % first_env["godot"])
+	lines.append("| Renderer | %s |" % first_env["renderer"])
+	lines.append("| Driver de render | %s |" % first_env["driver"])
+	lines.append("| Display driver | %s |" % first_env["display"])
+	lines.append("| Refresco de pantalla | %s Hz |" % str(first_env["refresh_hz"]))
+	lines.append("| Driver de audio | %s |" % first_env["audio_driver"])
 	lines.append("")
-	lines.append("## Tabla cruda")
+	lines.append("## Tablas crudas")
 	lines.append("")
-	lines.append("Ventana de %.0f s por N, unidad `%s`, mitad propias y mitad enemigas, sin combate ni oleadas." % [duration, UNIT_TYPE])
-	lines.append("")
-	lines.append("| N total | propias / enemigas | ventana (s) | frames medidos | fps promedio | fps p1 (1% peor) | frame p99 (ms) | frame peor (ms) | órdenes ida/vuelta | órdenes medidas | latencia p50 (ms) | latencia p95 (ms) | p50 (frames) | p95 (frames) |")
-	lines.append("|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-	for r in rows:
-		lines.append("| %d | %d / %d | %s | %d | %s | %s | %s | %s | %d | %s | %s | %s | %s | %s |" % [
-			r["n"], r["own"], r["enemy"], str(r["window_s"]), r["frames"],
-			str(r["fps_avg"]), str(r["fps_p1"]), str(r["frame_p99_ms"]), str(r["frame_worst_ms"]),
-			r["reorders"], r["lat_ok"], str(r["lat_p50_ms"]), str(r["lat_p95_ms"]),
-			str(r["lat_p50_frames"]), str(r["lat_p95_frames"])])
-	lines.append("")
+	for mode in VSYNC_MODES:
+		if raw.has(mode):
+			_append_mode_table(lines, mode, raw[mode])
 	lines.append("## Definiciones")
 	lines.append("")
 	lines.append("- **fps promedio:** frames medidos divididos por el tiempo real de la ventana, descartando los primeros %d frames (calentamiento)." % WARMUP_FRAMES)
@@ -335,9 +376,28 @@ func _write_report(env: Dictionary, rows: Array) -> void:
 	lines.append("- La latencia es solo del lado del juego: no incluye la latencia del driver de audio ni del monitor.")
 	lines.append("- No hay hook de audio para órdenes en el slice: ningún sonido se dispara al dar una orden de movimiento. La latencia de audio de órdenes no se mide.")
 	lines.append("- La orden entra por `selection.order_move`, la misma función que el clic derecho usa para mover. No se mide el ray del clic.")
-	lines.append("- Con vsync activo, el fps no supera la frecuencia de refresco del monitor. Ver el modo de vsync arriba.")
+	lines.append("- El fps es la cadencia del bucle principal (`process_frame`), no frames presentados en pantalla. Con vsync se esperaría un tope en la frecuencia de refresco; ese tope no siempre se observa en esta medida. La tabla sin vsync no tiene tope y es la que mide la capacidad de la máquina.")
 	lines.append("- Escenario sin combate y sin oleadas: el costo de combate no está incluido.")
 	lines.append("- Las unidades son `%s`; otros tipos tienen otro costo." % UNIT_TYPE)
 	f.store_string("\n".join(lines) + "\n")
 	f.close()
 	print("BENCH: report written to %s" % ProjectSettings.globalize_path(OUTPUT_PATH))
+
+func _append_mode_table(lines: PackedStringArray, mode: String, entry: Dictionary) -> void:
+	var e: Dictionary = entry["env"]
+	var rows: Array = entry["rows"]
+	var title := "### Con vsync (`--vsync=on`)" if mode == "on" else "### Sin vsync (`--vsync=off`)"
+	lines.append(title)
+	lines.append("")
+	lines.append("Modo de vsync leído en runtime: **%s**. max_fps: %d (0 = sin tope). Ventana %s, física %d tps. Ventana de %.0f s por N, unidad `%s`, mitad propias y mitad enemigas, sin combate ni oleadas." % [
+		e["vsync"], int(e["max_fps"]), e["window"], int(e["physics_tps"]), float(entry["duration"]), UNIT_TYPE])
+	lines.append("")
+	lines.append("| N total | propias / enemigas | ventana (s) | frames medidos | fps promedio | fps p1 (1% peor) | frame p99 (ms) | frame peor (ms) | órdenes ida/vuelta | órdenes medidas | latencia p50 (ms) | latencia p95 (ms) | p50 (frames) | p95 (frames) |")
+	lines.append("|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+	for r in rows:
+		lines.append("| %d | %d / %d | %s | %d | %s | %s | %s | %s | %d | %s | %s | %s | %s | %s |" % [
+			int(r["n"]), int(r["own"]), int(r["enemy"]), str(r["window_s"]), int(r["frames"]),
+			str(r["fps_avg"]), str(r["fps_p1"]), str(r["frame_p99_ms"]), str(r["frame_worst_ms"]),
+			int(r["reorders"]), r["lat_ok"], str(r["lat_p50_ms"]), str(r["lat_p95_ms"]),
+			str(r["lat_p50_frames"]), str(r["lat_p95_frames"])])
+	lines.append("")

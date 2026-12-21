@@ -3,7 +3,8 @@ extends Node
 class_name EnemyAI
 
 # Enemy wave director: every wave_interval seconds it pushes a squad of tanks
-# towards the player Forge. wave_interval is 45 s in the slice, shortened in tests.
+# towards the player Forge. The @export default is 45 s, but the slice sets 90 s
+# in main.gd (_setup_enemy_ai), and the wave test shortens it to 3 s.
 @export var wave_interval: float = 45.0
 @export var units_per_wave: int = 3
 @export var unit_scene_path: String = "res://units/tank.tscn"

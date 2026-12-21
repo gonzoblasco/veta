@@ -161,12 +161,14 @@ verde. El runner tiene un guard: si el proceso termina antes de llegar a
 código 2 y sin línea SUMMARY (134 PASS parciales).
 
 Con el comando correcto y escritura en `user://` (fuera de un sandbox que la
-bloquee), la corrida completa sale con código 0 y `=== SUMMARY: 243 passed,
+bloquee), la corrida completa sale con código 0 y `=== SUMMARY: 256 passed,
 0 failed ===`. Bajo sandbox sin escritura en `user://`, los dos casos de ajustes
 fallan porque no pueden escribir `settings.cfg`.
 
-Suite headless con 243 casos: 211 de E3–E7 más 32 de E8. Los de E8 son la tasa
+Suite headless con 256 casos: 216 de E3–E7 más 40 de E8. Los de E8 son la tasa
 compartida del pozo (red, refinería, sin energía, veta vacía, tick de economía),
+la red por equipo (una repetidora o refinería enemiga no cambia la tasa de un
+pozo propio, y al revés),
 el panel de pozo (reserva, tasa, `05:00` con 600 a 2,0/s, refinería, sin energía,
 fuera de red, `agotada`, refresco a 2 Hz, pausa y deselección) y la selección de
 estructuras propias por clic (las unidades siguen igual; un clic derecho sobre el
@@ -218,6 +220,11 @@ frame de física con la unidad desplazada. El hardware (chip, RAM, renderer,
 versión de Godot, vsync y refresco de pantalla) lo lee el propio bench en runtime
 y lo escribe en `docs/medidas/e8-bench.md`, junto con la tabla cruda.
 
+Vsync: por defecto el bench respeta el vsync del proyecto; `-- --vsync=off` lo
+desactiva y quita el tope de `max_fps`. Cada modo escribe su bloque en
+`docs/medidas/e8-bench-raw.json` y el informe muestra una tabla por modo, con el
+modo leído en runtime.
+
 Necesita ventana y GPU: en `--headless` sale con código 2 y un error explícito,
 igual que `capture.tscn`. Para una prueba rápida de que corre, sin escribir el
 informe: `godot --path . --scene res://scenes/bench.tscn -- --duration=3`.
@@ -229,11 +236,16 @@ máquina, la tabla y las limitaciones.
 
 - Bench: la latencia de orden es del lado del juego; no incluye el driver de audio
   ni el monitor. El slice no tiene hook de audio para órdenes, así que esa
-  latencia no se mide. Con vsync activo el fps promedio queda limitado por el
-  refresco del monitor; el dato que informa el bench es el p1.
-- Test de navegación «baked path around the pit»: depende del orden de la suite.
-  Con los tests de E8 antes de él, el mapa devuelve un camino directo; con E8 al
-  final de `run_tests.gd`, pasa. La causa no está aislada.
+  latencia no se mide. El fps es cadencia del bucle principal, no frames
+  presentados. En la medición de E8 el resultado con vsync y sin vsync fue igual
+  (ver `docs/medidas/e8-bench.md`): el tope del refresco no se vio en esta máquina.
+- Test de navegación «baked path around the pit»: resuelto en E8. La región del
+  test se consultaba tras dos frames fijos, pero el servidor de navegación
+  sincroniza en su propio calendario; en el orden con E8 antes de la navegación
+  la sincronización caía un frame después. El test ahora espera a que la región
+  esté sincronizada (`_add_navigation` en `tests/run_tests.gd`). Riesgo abierto:
+  `app.gd` reinicia la partida liberando el mundo anterior y creando otro en el
+  mismo `World3D`; no se midió si el camino se ve afectado en el juego.
 - Audio: sin sonido posicional 3D, voces ni música dinámica por capas. La mezcla
   no está masterizada. Los ajustes solo cubren Master/Música/SFX.
 - Shell E7: sin campaña, guardado de partida, opciones gráficas, remapeo de teclas

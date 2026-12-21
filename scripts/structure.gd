@@ -124,9 +124,12 @@ func extraction_rate() -> float:
 
 static func compute_extraction_multiplier(drill: Structure, structures: Array) -> float:
     var mult = 0.5 # default out-of-network
+    # Only structures of the drill's own team give network and refinery boost.
+    # The enemy base shares this list, so without the team check an enemy
+    # repeater or refinery in radius would change a player drill, and the reverse.
     # Check network connectivity
     for s in structures:
-        if s == drill:
+        if s == drill or s.team != drill.team:
             continue
         if s.has_method("provides_network") and s.provides_network():
             var dist = drill.placement.distance_to(s.placement)
@@ -135,6 +138,8 @@ static func compute_extraction_multiplier(drill: Structure, structures: Array) -
                 break
     # Check refinery boost
     for s in structures:
+        if s.team != drill.team:
+            continue
         if s.has_method("is_refinery") and s.is_refinery():
             var dist = drill.placement.distance_to(s.placement)
             if dist <= s.network_radius:

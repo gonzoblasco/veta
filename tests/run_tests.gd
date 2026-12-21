@@ -54,6 +54,10 @@ func _ready() -> void:
     _test_unit_pick_collision()
     _test_build_ui_placement_mode()
     _test_hud_net_rates()
+    _test_drill_rate_shared()
+    _test_extraction_team_network()
+    await _test_drill_panel()
+    await _test_selection_structures()
     _test_audio_buses()
     _test_audio_streams()
     _test_audio_loop_flags()
@@ -74,9 +78,6 @@ func _ready() -> void:
     await _test_settings_apply_and_persist()
     await _test_restart_clean_game()
     await _test_end_screen_retry_and_menu()
-    _test_drill_rate_shared()
-    await _test_drill_panel()
-    await _test_selection_structures()
     print("=== SUMMARY: %d passed, %d failed ===" % [_passes, _failures])
     _finished = true
     get_tree().paused = false
@@ -479,6 +480,49 @@ func _test_drill_rate_shared() -> void:
     vein.free()
     economy.free()
 
+func _test_extraction_team_network() -> void:
+    print("-- extraction network by team --")
+    var economy = EconomyScript.new()
+    var vein = OreVeinScript.new()
+    vein.reserve = 600
+    vein.extraction_rate = 2.0
+    var drill = StructureScript.new(StructureScript.Type.DRILL, vein)
+    drill.placement = Vector3.ZERO
+    drill.team = 0
+    var enemy_drill = StructureScript.new(StructureScript.Type.DRILL, vein)
+    enemy_drill.placement = Vector3.ZERO
+    enemy_drill.team = 1
+    var own_relay = StructureScript.new(StructureScript.Type.RELAY)
+    own_relay.placement = Vector3(5, 0, 0)
+    own_relay.team = 0
+    var enemy_relay = StructureScript.new(StructureScript.Type.RELAY)
+    enemy_relay.placement = Vector3(5, 0, 0)
+    enemy_relay.team = 1
+    var own_refinery = StructureScript.new(StructureScript.Type.REFINERY)
+    own_refinery.placement = Vector3(3, 0, 0)
+    own_refinery.team = 0
+    var enemy_refinery = StructureScript.new(StructureScript.Type.REFINERY)
+    enemy_refinery.placement = Vector3(3, 0, 0)
+    enemy_refinery.team = 1
+
+    _assert(is_equal_approx(drill.net_extraction_rate(economy, [drill, enemy_relay]), 1.0), "an enemy repeater in radius does not network a player drill (stays at 50%)")
+    _assert(is_equal_approx(drill.net_extraction_rate(economy, [drill, own_relay]), 2.0), "an own repeater in radius networks the player drill")
+    _assert(is_equal_approx(drill.net_extraction_rate(economy, [drill, enemy_refinery]), 1.0), "an enemy refinery in radius does not multiply a player drill")
+    _assert(is_equal_approx(drill.net_extraction_rate(economy, [drill, own_relay, enemy_refinery]), 2.0), "an enemy refinery next to an own repeater adds no bonus")
+    _assert(is_equal_approx(drill.net_extraction_rate(economy, [drill, own_relay, own_refinery]), 3.0), "an own refinery in radius multiplies the networked drill by 1.5")
+    _assert(is_equal_approx(enemy_drill.net_extraction_rate(economy, [enemy_drill, own_relay]), 1.0), "an enemy drill does not use the player's repeater")
+    _assert(is_equal_approx(enemy_drill.net_extraction_rate(economy, [enemy_drill, own_refinery]), 1.0), "an enemy drill does not use the player's refinery")
+    _assert(is_equal_approx(enemy_drill.net_extraction_rate(economy, [enemy_drill, enemy_relay]), 2.0), "an enemy drill is networked by its own team's repeater")
+
+    drill.free()
+    enemy_drill.free()
+    own_relay.free()
+    enemy_relay.free()
+    own_refinery.free()
+    enemy_refinery.free()
+    vein.free()
+    economy.free()
+
 func _test_drill_panel() -> void:
     print("-- drill panel --")
     var main = MAIN_SCENE.instantiate()
@@ -847,10 +891,22 @@ func _test_minimap() -> void:
 
 # --- navigation / separation ---------------------------------------------
 
+# Adds a navigation region and waits until the server has synced this region's
+# own polygons. Counting physics frames is not enough: the sync runs on the
+# server's schedule, and on the World3D's shared navigation map it can land a
+# frame later, which made the "baked path" case fail only in some test orders.
+func _add_navigation(nav: Node) -> void:
+    add_child(nav)
+    var guard := 0
+    while NavigationServer3D.region_get_iteration_id(nav.get_rid()) == 0 and guard < 120:
+        await get_tree().physics_frame
+        guard += 1
+    _assert(NavigationServer3D.region_get_iteration_id(nav.get_rid()) > 0, "the navigation region syncs to the map")
+
 func _test_navigation_bake() -> void:
     print("-- navigation bake --")
     var nav = NavigationScript.new()
-    add_child(nav)
+    await _add_navigation(nav)
     await get_tree().physics_frame
     await get_tree().physics_frame
 
@@ -876,7 +932,7 @@ func _test_navigation_bake() -> void:
 func _test_unit_paths_around_pit() -> void:
     print("-- unit crosses the pit --")
     var nav = NavigationScript.new()
-    add_child(nav)
+    await _add_navigation(nav)
     await get_tree().physics_frame
     await get_tree().physics_frame
 
@@ -910,7 +966,7 @@ func _test_unit_paths_around_pit() -> void:
 func _test_separation_same_destination() -> void:
     print("-- separation --")
     var nav = NavigationScript.new()
-    add_child(nav)
+    await _add_navigation(nav)
     await get_tree().physics_frame
     await get_tree().physics_frame
 
@@ -974,7 +1030,7 @@ func _test_group_spread_destinations() -> void:
 
     # End to end: six real units under one order get six distinct targets.
     var nav = NavigationScript.new()
-    add_child(nav)
+    await _add_navigation(nav)
     await get_tree().physics_frame
     await get_tree().physics_frame
     var selector = SelectionScript.new()
@@ -1004,7 +1060,7 @@ func _test_group_spread_destinations() -> void:
 func _test_repath_on_new_destination() -> void:
     print("-- re-path --")
     var nav = NavigationScript.new()
-    add_child(nav)
+    await _add_navigation(nav)
     await get_tree().physics_frame
     await get_tree().physics_frame
 
