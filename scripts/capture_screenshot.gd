@@ -30,9 +30,8 @@ func _ready() -> void:
 	# Wide framing: maximum zoom and the pit in the centre so both bases read.
 	var cam = main.get_node_or_null("Camera")
 	if cam != null:
-		cam.height = 90.0
-		cam.fov = 45.0
-		cam.set_focus(Vector3.ZERO)
+		cam.height = 66.0
+		cam.set_focus(Vector3(-19, 0, 4))
 		cam.apply_view()
 
 	# Show the starting squad selected: selection rings and the selection

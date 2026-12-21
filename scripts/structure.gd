@@ -166,48 +166,101 @@ func _spend_energy(delta: float, economy) -> void:
         economy.energy = maxi(economy.energy + whole, 0)
 
 func _build_visual() -> void:
-    var height := 1.6
-    var radius := 1.4
+    var accent := Color("#D9A21B") if team == 0 else Color("#B04A2A")
+    var basalt := Color("#26241F")
+    var limestone := Color("#C9B79A")
+    var ceramic := Color("#E9E3D6")
+    var iron := Color("#4A443A")
+
     match type:
         Type.DRILL:
-            height = 2.2
-            radius = 1.2
+            _add_box("Pad", Vector3(4.0, 0.3, 4.0), Vector3(0, 0.15, 0), basalt)
+            _add_box("Deck", Vector3(3.1, 0.2, 3.1), Vector3(0, 0.4, 0), limestone)
+            # Two A-frames: legs lean towards the centre line so the derrick
+            # reads as a triangle from any side.
+            for sx in [-1.0, 1.0]:
+                for sz in [-1.0, 1.0]:
+                    _add_box("Leg", Vector3(0.3, 4.6, 0.3),
+                        Vector3(sx * 0.9, 2.35, sz * 0.55), iron,
+                        Vector3(-sz * 7.0, 0, 0))
+                _add_box("Brace", Vector3(0.18, 0.18, 1.6),
+                    Vector3(sx * 0.9, 1.9, 0), iron, Vector3(0, 0, 0))
+            _add_box("Header", Vector3(2.4, 0.3, 0.3), Vector3(0, 4.55, 0), iron)
+            _add_box("HeaderZ", Vector3(0.3, 0.3, 1.5), Vector3(0, 4.55, 0), iron)
+            _add_cylinder("Pulley", 0.38, 0.3, Vector3(0, 4.25, 0), accent, Vector3(0, 0, 90), 10)
+            _add_box("Cable", Vector3(0.08, 3.6, 0.08), Vector3(0, 2.3, 0), basalt)
+            _add_box("Winch", Vector3(0.9, 0.6, 0.8), Vector3(0, 0.8, 0.9), iron)
+            _add_box("Stripe", Vector3(3.2, 0.08, 0.22), Vector3(0, 0.52, -1.55), accent)
         Type.RELAY:
-            height = 3.6
-            radius = 0.5
+            _add_box("Pad", Vector3(2.8, 0.25, 2.8), Vector3(0, 0.13, 0), basalt)
+            # Tapered lattice: 2.2 m at the base, 0.5 m at the top.
+            for sx in [-1.0, 1.0]:
+                for sz in [-1.0, 1.0]:
+                    _add_box("Leg", Vector3(0.2, 5.1, 0.2),
+                        Vector3(sx * 0.675, 2.55, sz * 0.675), iron,
+                        Vector3(-sz * 7.5, 0, sx * 7.5))
+            for y in [1.5, 3.0, 4.5]:
+                var hw: float = 1.1 - 0.85 * (y / 5.0)
+                _add_box("BraceX", Vector3(2.0 * hw, 0.16, 0.16), Vector3(0, y, hw), iron)
+                _add_box("BraceX", Vector3(2.0 * hw, 0.16, 0.16), Vector3(0, y, -hw), iron)
+                _add_box("BraceZ", Vector3(0.16, 0.16, 2.0 * hw), Vector3(hw, y, 0), iron)
+                _add_box("BraceZ", Vector3(0.16, 0.16, 2.0 * hw), Vector3(-hw, y, 0), iron)
+            _add_cylinder("Tip", 0.1, 0.9, Vector3(0, 5.6, 0), iron, Vector3.ZERO, 8)
+            _add_box("Lamp", Vector3(0.4, 0.4, 0.4), Vector3(0, 6.1, 0), accent)
         Type.REFINERY:
-            height = 2.8
-            radius = 2.0
+            _add_box("Slab", Vector3(5.2, 0.3, 4.8), Vector3(0, 0.15, 0), basalt)
+            for sx in [-1.0, 1.0]:
+                _add_cylinder("Tank", 1.15, 2.8, Vector3(sx * 1.3, 1.55, 0), limestone, Vector3.ZERO, 12)
+                _add_cylinder("TankCap", 1.2, 0.18, Vector3(sx * 1.3, 3.02, 0), ceramic, Vector3.ZERO, 12)
+            _add_cylinder("Pipe", 0.3, 2.6, Vector3(0, 2.2, 0), iron, Vector3(0, 0, 90), 8)
+            _add_cylinder("PipeBand", 0.34, 0.2, Vector3(0.4, 2.2, 0), accent, Vector3(0, 0, 90), 8)
+            _add_cylinder("Stack", 0.55, 5.0, Vector3(2.0, 2.5, 1.2), basalt, Vector3.ZERO, 10)
+            _add_cylinder("StackBand", 0.6, 0.22, Vector3(2.0, 3.6, 1.2), accent, Vector3.ZERO, 10)
+            _add_cylinder("StackCap", 0.62, 0.14, Vector3(2.0, 5.05, 1.2), iron, Vector3.ZERO, 10)
+            _add_box("Valve", Vector3(0.5, 0.5, 0.5), Vector3(0, 2.2, -1.25), accent)
         Type.SOLAR:
-            height = 0.6
-            radius = 2.4
-        Type.FORGE:
-            height = 4.0
-            radius = 5.0
+            _add_box("Frame", Vector3(4.8, 0.22, 3.8), Vector3(0, 0.11, 0), basalt)
+            for sx in [-1.0, 1.0]:
+                for sz in [-1.0, 1.0]:
+                    _add_box("Post", Vector3(0.14, 0.9, 0.14),
+                        Vector3(sx * 2.0, 0.6, sz * 1.5), iron)
+            for i in range(3):
+                var z := -1.15 + float(i) * 1.15
+                _add_box("Panel", Vector3(4.2, 0.1, 1.05), Vector3(0, 1.25, z), ceramic, Vector3(-28, 0, 0))
+            _add_box("Rail", Vector3(4.3, 0.12, 0.12), Vector3(0, 1.02, 1.4), accent)
+        _:
+            _add_box("Body", Vector3(2.6, 1.6, 2.6), Vector3(0, 0.8, 0), limestone)
 
-    var body := MeshInstance3D.new()
-    body.name = "Body"
-    var cyl := CylinderMesh.new()
-    cyl.top_radius = radius * 0.8
-    cyl.bottom_radius = radius
-    cyl.height = height
-    cyl.radial_segments = 8
-    body.mesh = cyl
+func _make_material(color: Color) -> StandardMaterial3D:
     var mat := StandardMaterial3D.new()
-    mat.albedo_color = Color("#C9B79A") if type != Type.SOLAR else Color("#E9E3D6")
+    mat.albedo_color = color
     mat.roughness = 1.0
     mat.metallic = 0.0
-    body.material_override = mat
-    body.position.y = height * 0.5
-    add_child(body)
+    return mat
 
-    if type == Type.RELAY:
-        var mast := MeshInstance3D.new()
-        mast.name = "Mast"
-        var box := BoxMesh.new()
-        box.size = Vector3(0.3, 1.2, 0.3)
-        mast.mesh = box
-        mast.material_override = StandardMaterial3D.new()
-        mast.material_override.albedo_color = Color("#D9A21B")
-        mast.position.y = height + 0.6
-        add_child(mast)
+func _add_box(node_name: String, box_size: Vector3, pos: Vector3, color: Color, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+    var part := MeshInstance3D.new()
+    part.name = node_name
+    var mesh := BoxMesh.new()
+    mesh.size = box_size
+    part.mesh = mesh
+    part.material_override = _make_material(color)
+    part.position = pos
+    part.rotation_degrees = rot_deg
+    add_child(part)
+    return part
+
+func _add_cylinder(node_name: String, radius: float, height: float, pos: Vector3, color: Color, rot_deg: Vector3 = Vector3.ZERO, segments: int = 10) -> MeshInstance3D:
+    var part := MeshInstance3D.new()
+    part.name = node_name
+    var mesh := CylinderMesh.new()
+    mesh.top_radius = radius
+    mesh.bottom_radius = radius
+    mesh.height = height
+    mesh.radial_segments = segments
+    part.mesh = mesh
+    part.material_override = _make_material(color)
+    part.position = pos
+    part.rotation_degrees = rot_deg
+    add_child(part)
+    return part

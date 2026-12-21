@@ -205,8 +205,8 @@ func _update_rings() -> void:
 		var ring := MeshInstance3D.new()
 		ring.name = "SelectionRing"
 		var torus := TorusMesh.new()
-		torus.inner_radius = 1.1
-		torus.outer_radius = 1.45
+		torus.inner_radius = 1.45
+		torus.outer_radius = 1.9
 		torus.rings = 24
 		torus.ring_segments = 6
 		ring.mesh = torus

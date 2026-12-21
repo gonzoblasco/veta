@@ -390,8 +390,8 @@ func _test_hud_net_rates() -> void:
     var rates: Dictionary = main._compute_rates()
     _assert(is_equal_approx(rates["ore"], 10.0), "HUD ore rate is the true drill output")
     _assert(is_equal_approx(rates["energy"], 5.0), "HUD energy rate nets forge output against drill draw")
-    _assert("MENA" in main._hud_ore.text and "+10.0/s" in main._hud_ore.text, "HUD ore line shows amount and net rate")
-    _assert("ENERGIA" in main._hud_energy.text and "+5.0/s" in main._hud_energy.text, "HUD energy line shows amount and net rate")
+    _assert(main._hud_ore.text == "300" and main._hud_ore_rate.text == "+10.0/s", "HUD ore line shows amount and net rate")
+    _assert(main._hud_energy.text == "200" and main._hud_energy_rate.text == "+5.0/s", "HUD energy line shows amount and net rate")
     _assert("OLEADA" in main._hud_wave.text, "HUD shows the wave countdown")
     main.queue_free()
 

@@ -26,7 +26,7 @@ const MAP_SIZE := 120.0
 # Visual apron: the playable area is MAP_SIZE, the ground plane is larger so the
 # map edge never cuts across the frame at maximum zoom.
 const GROUND_SIZE := 300.0
-const PIT_RADIUS := 14.0
+const PIT_RADIUS := 10.5
 const PIT_DEPTH := 0.9
 const PLAYER_FORGE_POS := Vector3(-42, 0, 0)
 const ENEMY_FORGE_POS := Vector3(42, 0, 0)
@@ -37,7 +37,15 @@ const VEIN_Z := [-24.0, 0.0, 24.0]
 const ROCK_SPOTS := [
 	Vector3(-52, 0, 26), Vector3(-47, 0, -31), Vector3(-21, 0, 34),
 	Vector3(17, 0, 36), Vector3(25, 0, -35), Vector3(53, 0, 21),
-	Vector3(-9, 0, -41), Vector3(12, 0, 27),
+	Vector3(-9, 0, -41), Vector3(12, 0, 27), Vector3(-44, 0, 12),
+	Vector3(-38, 0, -22), Vector3(38, 0, 8), Vector3(44, 0, -14),
+	Vector3(-18, 0, -30), Vector3(20, 0, 30), Vector3(-27, 0, 40),
+	Vector3(30, 0, -42),
+]
+# (x, z, radius) for darker ground patches.
+const PATCH_SPOTS := [
+	Vector3(-14, 26, 8.0), Vector3(16, -22, 9.0), Vector3(-38, -14, 6.5),
+	Vector3(35, 17, 7.0), Vector3(6, 42, 8.5), Vector3(-24, 34, 5.5),
 ]
 
 const COLOR_BASALT := Color("#26241F")
@@ -72,7 +80,9 @@ var selection
 var camera = null
 
 var _hud_ore: Label
+var _hud_ore_rate: Label
 var _hud_energy: Label
+var _hud_energy_rate: Label
 var _hud_alert: Label
 var _hud_wave: Label
 var _hud_selection: Label
@@ -227,7 +237,7 @@ func _build_terrain() -> void:
 	rim_mesh.ring_segments = 8
 	rim.mesh = rim_mesh
 	var rim_mat := StandardMaterial3D.new()
-	rim_mat.albedo_color = Color("#9C8C74")
+	rim_mat.albedo_color = COLOR_BASALT
 	rim_mat.roughness = 1.0
 	rim.material_override = rim_mat
 	rim.position = Vector3(0, 0.1, 0)
@@ -238,8 +248,8 @@ func _build_terrain() -> void:
 	var bench := MeshInstance3D.new()
 	bench.name = "PitBench"
 	var bench_mesh := CylinderMesh.new()
-	bench_mesh.top_radius = 8.5
-	bench_mesh.bottom_radius = 8.5
+	bench_mesh.top_radius = 6.4
+	bench_mesh.bottom_radius = 6.4
 	bench_mesh.height = 0.02
 	bench_mesh.radial_segments = 24
 	bench.mesh = bench_mesh
@@ -250,29 +260,32 @@ func _build_terrain() -> void:
 	bench.position = Vector3(0, 0.035, 0)
 	world.add_child(bench)
 
-	_add_road(Vector3(PLAYER_FORGE_POS.x, 0, PLAYER_FORGE_POS.z), Vector3(-PIT_RADIUS, 0, 0), 3.0)
-	_add_road(Vector3(ENEMY_FORGE_POS.x, 0, ENEMY_FORGE_POS.z), Vector3(PIT_RADIUS, 0, 0), 3.0)
+	var inner := MeshInstance3D.new()
+	inner.name = "PitInner"
+	var inner_mesh := CylinderMesh.new()
+	inner_mesh.top_radius = 3.4
+	inner_mesh.bottom_radius = 3.4
+	inner_mesh.height = 0.02
+	inner_mesh.radial_segments = 24
+	inner.mesh = inner_mesh
+	inner.material_override = _flat_material(Color("#12110F"))
+	inner.position = Vector3(0, 0.05, 0)
+	world.add_child(inner)
+
+	# Terrace rings around the pit, then patches and haul roads: all cosmetic,
+	# no collision, just breaking the flat tan plane.
+	_add_flat_ring(12.2, 13.6, 0.012, Color("#C4B49A"))
+	_add_flat_ring(15.2, 16.6, 0.016, Color("#C0B096"))
+	_add_flat_ring(18.2, 19.6, 0.02, Color("#BCAC92"))
+	for patch in PATCH_SPOTS:
+		_add_patch(Vector3(patch.x, 0, patch.y), patch.z, Color("#B7A68C"))
+
+	_add_road(Vector3(PLAYER_FORGE_POS.x, 0, PLAYER_FORGE_POS.z), Vector3(-PIT_RADIUS, 0, 0), 4.0)
+	_add_road(Vector3(ENEMY_FORGE_POS.x, 0, ENEMY_FORGE_POS.z), Vector3(PIT_RADIUS, 0, 0), 4.0)
+	_add_road(Vector3(PLAYER_VEIN_X, 0, VEIN_Z[2]), Vector3(-12, 0, 12), 2.6)
+	_add_road(Vector3(ENEMY_VEIN_X, 0, VEIN_Z[0]), Vector3(12, 0, -12), 2.6)
 	for spot in ROCK_SPOTS:
 		_add_rock(spot)
-	_add_map_walls()
-
-func _add_map_walls() -> void:
-	# Low basalt kerbs mark the playable square without caging the view.
-	var half := MAP_SIZE * 0.5
-	for i in range(4):
-		var wall := MeshInstance3D.new()
-		wall.name = "MapWall"
-		var mesh := BoxMesh.new()
-		var along_x := i < 2
-		mesh.size = Vector3(MAP_SIZE + 2.0, 1.2, 1.2) if along_x else Vector3(1.2, 1.2, MAP_SIZE + 2.0)
-		wall.mesh = mesh
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = COLOR_BASALT
-		mat.roughness = 1.0
-		wall.material_override = mat
-		var sign_z := -1.0 if i % 2 == 0 else 1.0
-		wall.position = Vector3(0, 0.6, half * sign_z) if along_x else Vector3(half * sign_z, 0.6, 0)
-		world.add_child(wall)
 
 func _add_road(from: Vector3, to: Vector3, width: float) -> void:
 	var road := MeshInstance3D.new()
@@ -289,20 +302,54 @@ func _add_road(from: Vector3, to: Vector3, width: float) -> void:
 	road.rotation.y = atan2(to.x - from.x, to.z - from.z)
 	world.add_child(road)
 
+func _flat_material(color: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = 1.0
+	mat.metallic = 0.0
+	return mat
+
+func _add_flat_ring(inner: float, outer: float, y: float, color: Color) -> void:
+	var mesh := ImmediateMesh.new()
+	var mat := _flat_material(color)
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP, mat)
+	var segments := 64
+	for i in range(segments + 1):
+		var angle := TAU * float(i) / float(segments)
+		var dir := Vector3(cos(angle), 0.0, sin(angle))
+		mesh.surface_add_vertex(dir * inner + Vector3(0, y, 0))
+		mesh.surface_add_vertex(dir * outer + Vector3(0, y, 0))
+	mesh.surface_end()
+	var ring := MeshInstance3D.new()
+	ring.name = "Terrace"
+	ring.mesh = mesh
+	world.add_child(ring)
+
+func _add_patch(pos: Vector3, radius: float, color: Color) -> void:
+	var patch := MeshInstance3D.new()
+	patch.name = "Patch"
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius * 1.05
+	mesh.height = 0.02
+	mesh.radial_segments = 24
+	patch.mesh = mesh
+	patch.material_override = _flat_material(color)
+	patch.position = pos + Vector3(0, 0.008, 0)
+	world.add_child(patch)
+
 func _add_rock(pos: Vector3) -> void:
 	var rock := MeshInstance3D.new()
 	rock.name = "Rock"
+	var scale := 0.7 + fmod(absf(pos.x * 0.13 + pos.z * 0.07), 1.0) * 0.9
 	var mesh := CylinderMesh.new()
-	mesh.top_radius = 0.5
-	mesh.bottom_radius = 1.1
-	mesh.height = 1.4
+	mesh.top_radius = 0.5 * scale
+	mesh.bottom_radius = 1.1 * scale
+	mesh.height = 1.4 * scale
 	mesh.radial_segments = 5
 	rock.mesh = mesh
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = COLOR_BASALT
-	mat.roughness = 1.0
-	rock.material_override = mat
-	rock.position = pos + Vector3(0, 0.7, 0)
+	rock.material_override = _flat_material(COLOR_BASALT)
+	rock.position = pos + Vector3(0, 0.7 * scale, 0)
 	rock.rotation.y = pos.x * 0.37
 	world.add_child(rock)
 
@@ -323,20 +370,62 @@ func _create_vein(pos: Vector3, reserve: int):
 	world.add_child(vein)
 	vein.depleted.connect(_on_vein_depleted)
 
+	# Dark ore body with amber survey grid: reads as a marked deposit instead
+	# of a yellow blob, and keeps the amber signal at distance.
+	var base := MeshInstance3D.new()
+	base.name = "VeinBase"
+	var base_mesh := CylinderMesh.new()
+	base_mesh.top_radius = 4.1
+	base_mesh.bottom_radius = 4.4
+	base_mesh.height = 0.2
+	base_mesh.radial_segments = 6
+	base.mesh = base_mesh
+	base.material_override = _flat_material(COLOR_BASALT)
+	base.position = Vector3(0, 0.1, 0)
+	vein.add_child(base)
+
 	var deposit := MeshInstance3D.new()
 	deposit.name = "Deposit"
 	var mesh := CylinderMesh.new()
-	mesh.top_radius = 3.4
-	mesh.bottom_radius = 3.8
-	mesh.height = 0.6
+	mesh.top_radius = 3.2
+	mesh.bottom_radius = 3.6
+	mesh.height = 0.5
 	mesh.radial_segments = 6
 	deposit.mesh = mesh
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = COLOR_HELIX
-	mat.roughness = 1.0
-	deposit.material_override = mat
-	deposit.position = Vector3(0, 0.3, 0)
+	deposit.material_override = _flat_material(Color("#3B342A"))
+	deposit.position = Vector3(0, 0.45, 0)
 	vein.add_child(deposit)
+
+	var rim := MeshInstance3D.new()
+	rim.name = "VeinRim"
+	var rim_mesh := TorusMesh.new()
+	rim_mesh.inner_radius = 3.15
+	rim_mesh.outer_radius = 3.4
+	rim_mesh.rings = 6
+	rim_mesh.ring_segments = 6
+	rim.mesh = rim_mesh
+	rim.material_override = _flat_material(COLOR_HELIX)
+	rim.position = Vector3(0, 0.62, 0)
+	vein.add_child(rim)
+
+	for offset in [-1.25, 1.25]:
+		var line_x := MeshInstance3D.new()
+		line_x.name = "GridLine"
+		var bx := BoxMesh.new()
+		bx.size = Vector3(6.0, 0.05, 0.14)
+		line_x.mesh = bx
+		line_x.material_override = _flat_material(COLOR_HELIX)
+		line_x.position = Vector3(0, 0.66, offset)
+		vein.add_child(line_x)
+
+		var line_z := MeshInstance3D.new()
+		line_z.name = "GridLine"
+		var bz := BoxMesh.new()
+		bz.size = Vector3(0.14, 0.05, 6.0)
+		line_z.mesh = bz
+		line_z.material_override = _flat_material(COLOR_HELIX)
+		line_z.position = Vector3(offset, 0.66, 0)
+		vein.add_child(line_z)
 	return vein
 
 func _build_starting_economy() -> void:
@@ -348,10 +437,10 @@ func _build_starting_economy() -> void:
 
 	# One starting drill per side on the first vein, plus a relay for network.
 	# Starting infrastructure is free: these are part of the map, not purchases.
-	build_manager.place_structure(StructureScript.Type.DRILL, Vector3(PLAYER_VEIN_X, 0, VEIN_Z[0]), player_veins[0], 0, true)
-	build_manager.place_structure(StructureScript.Type.DRILL, Vector3(ENEMY_VEIN_X, 0, VEIN_Z[0]), enemy_veins[0], 1, true)
-	build_manager.place_structure(StructureScript.Type.RELAY, Vector3(PLAYER_VEIN_X + 6, 0, VEIN_Z[1]), null, 0, true)
-	build_manager.place_structure(StructureScript.Type.RELAY, Vector3(ENEMY_VEIN_X - 6, 0, VEIN_Z[1]), null, 1, true)
+	build_manager.place_structure(StructureScript.Type.DRILL, Vector3(PLAYER_VEIN_X, 0, VEIN_Z[1]), player_veins[1], 0, true)
+	build_manager.place_structure(StructureScript.Type.DRILL, Vector3(ENEMY_VEIN_X, 0, VEIN_Z[1]), enemy_veins[1], 1, true)
+	build_manager.place_structure(StructureScript.Type.RELAY, Vector3(-46, 0, 10), null, 0, true)
+	build_manager.place_structure(StructureScript.Type.RELAY, Vector3(46, 0, -10), null, 1, true)
 
 func _spawn_unit(unit_type: String, p_team: int, pos: Vector3, unit_name: String):
 	var scene = UNIT_SCENES[unit_type]
@@ -363,10 +452,10 @@ func _spawn_unit(unit_type: String, p_team: int, pos: Vector3, unit_name: String
 	return unit
 
 func _spawn_starting_units() -> void:
-	_spawn_unit("explorer", 0, Vector3(-36, 0, 10), "PlayerExplorer")
-	_spawn_unit("tank", 0, Vector3(-33, 0, 10), "PlayerTank")
-	_spawn_unit("artillery", 0, Vector3(-36, 0, 14), "PlayerArtillery")
-	_spawn_unit("constructor", 0, Vector3(-33, 0, 14), "PlayerConstructor")
+	_spawn_unit("explorer", 0, Vector3(-34, 0, 7), "PlayerExplorer")
+	_spawn_unit("tank", 0, Vector3(-29, 0, 7), "PlayerTank")
+	_spawn_unit("artillery", 0, Vector3(-34, 0, 13), "PlayerArtillery")
+	_spawn_unit("constructor", 0, Vector3(-28, 0, 13.5), "PlayerConstructor")
 
 	_spawn_unit("tank", 1, Vector3(36, 0, -10), "EnemyTank")
 	_spawn_unit("explorer", 1, Vector3(33, 0, -10), "EnemyExplorer")
@@ -557,64 +646,77 @@ func _build_hud() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.add_child(root)
 
+	# Status: caption / big value / net rate, two rows. Separate labels keep the
+	# columns aligned with the default proportional font.
 	var status := _make_panel(root, "StatusPanel")
 	status.position = Vector2(16, 16)
-	status.size = Vector2(360, 104)
+	status.size = Vector2(396, 132)
 
-	_hud_ore = _make_hud_label(root, Vector2(30, 26), 20, COLOR_HELIX)
-	_hud_energy = _make_hud_label(root, Vector2(30, 58), 20, COLOR_CERAMIC)
+	_make_hud_label(root, Vector2(30, 22), 13, COLOR_LIMESTONE).text = "MENA"
+	_hud_ore = _make_hud_label(root, Vector2(30, 38), 26, COLOR_HELIX)
+	_hud_ore.size = Vector2(170, 34)
+	_hud_ore_rate = _make_hud_label(root, Vector2(206, 47), 15, COLOR_LIMESTONE)
+	_hud_ore_rate.size = Vector2(164, 20)
+	_hud_ore_rate.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
-	_hud_alert = _make_hud_label(root, Vector2(16, 128), 15, COLOR_DANGER)
+	_make_hud_label(root, Vector2(30, 80), 13, COLOR_LIMESTONE).text = "ENERGIA"
+	_hud_energy = _make_hud_label(root, Vector2(30, 96), 26, COLOR_CERAMIC)
+	_hud_energy.size = Vector2(170, 34)
+	_hud_energy_rate = _make_hud_label(root, Vector2(206, 105), 15, COLOR_LIMESTONE)
+	_hud_energy_rate.size = Vector2(164, 20)
+	_hud_energy_rate.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+	_hud_alert = _make_hud_label(root, Vector2(16, 156), 15, COLOR_DANGER)
 
 	var wave := _make_panel(root, "WavePanel")
 	wave.anchor_left = 1.0
 	wave.anchor_right = 1.0
-	wave.offset_left = -336.0
+	wave.offset_left = -340.0
 	wave.offset_right = -16.0
 	wave.offset_top = 16.0
-	wave.offset_bottom = 84.0
+	wave.offset_bottom = 76.0
 
 	_hud_wave = _make_hud_label(root, Vector2(0, 0), 16, COLOR_CERAMIC)
 	_hud_wave.anchor_left = 1.0
 	_hud_wave.anchor_right = 1.0
-	_hud_wave.offset_left = -320.0
+	_hud_wave.offset_left = -324.0
 	_hud_wave.offset_right = -30.0
 	_hud_wave.offset_top = 30.0
-	_hud_wave.offset_bottom = 60.0
+	_hud_wave.offset_bottom = 56.0
 	_hud_wave.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	var selection_panel := _make_panel(root, "SelectionPanel")
 	selection_panel.anchor_top = 1.0
 	selection_panel.anchor_bottom = 1.0
 	selection_panel.offset_left = 16.0
-	selection_panel.offset_right = 496.0
-	selection_panel.offset_top = -122.0
-	selection_panel.offset_bottom = -86.0
+	selection_panel.offset_right = 576.0
+	selection_panel.offset_top = -128.0
+	selection_panel.offset_bottom = -88.0
 
-	_hud_selection = _make_hud_label(root, Vector2(0, 0), 15, COLOR_LIMESTONE)
+	_hud_selection = _make_hud_label(root, Vector2(0, 0), 16, COLOR_LIMESTONE)
 	_hud_selection.anchor_top = 1.0
 	_hud_selection.anchor_bottom = 1.0
-	_hud_selection.offset_left = 28.0
-	_hud_selection.offset_right = 486.0
-	_hud_selection.offset_top = -115.0
-	_hud_selection.offset_bottom = -90.0
+	_hud_selection.offset_left = 30.0
+	_hud_selection.offset_right = 566.0
+	_hud_selection.offset_top = -120.0
+	_hud_selection.offset_bottom = -94.0
 
 	_hint_panel = _make_panel(root, "HintPanel")
 	_hint_panel.anchor_top = 1.0
 	_hint_panel.anchor_bottom = 1.0
 	_hint_panel.offset_left = 16.0
-	_hint_panel.offset_right = 640.0
-	_hint_panel.offset_top = -158.0
-	_hint_panel.offset_bottom = -126.0
+	_hint_panel.offset_right = 676.0
+	_hint_panel.offset_top = -166.0
+	_hint_panel.offset_bottom = -134.0
 	_hint_panel.visible = false
 
 	_hud_hint = _make_hud_label(root, Vector2(0, 0), 14, COLOR_HELIX)
 	_hud_hint.anchor_top = 1.0
 	_hud_hint.anchor_bottom = 1.0
-	_hud_hint.offset_left = 28.0
-	_hud_hint.offset_right = 630.0
-	_hud_hint.offset_top = -153.0
-	_hud_hint.offset_bottom = -130.0
+	_hud_hint.offset_left = 30.0
+	_hud_hint.offset_right = 666.0
+	_hud_hint.offset_top = -161.0
+	_hud_hint.offset_bottom = -138.0
 
 	var build_bar := _make_panel(root, "BuildBar")
 	build_bar.anchor_left = 0.0
@@ -623,18 +725,17 @@ func _build_hud() -> void:
 	build_bar.anchor_bottom = 1.0
 	build_bar.offset_left = 0.0
 	build_bar.offset_right = 0.0
-	build_bar.offset_top = -76.0
+	build_bar.offset_top = -84.0
 	build_bar.offset_bottom = 0.0
 
 	var index := 0
 	for p_type in BUILD_ORDER:
 		var button := _make_build_button(root, p_type)
-		button.position = Vector2(16 + index * 150, 0)
 		button.anchor_top = 1.0
 		button.anchor_bottom = 1.0
-		button.offset_left = 16 + index * 150
-		button.offset_right = 156 + index * 150
-		button.offset_top = -62.0
+		button.offset_left = 16 + index * 172
+		button.offset_right = 176 + index * 172
+		button.offset_top = -68.0
 		button.offset_bottom = -14.0
 		_build_buttons[p_type] = button
 		index += 1
@@ -647,7 +748,7 @@ func _make_build_button(parent: Node, p_type: int) -> Button:
 	button.name = "Build%s" % String(BUILD_LABELS[p_type])
 	button.text = "%s  %d" % [BUILD_LABELS[p_type], int(data.get("ore_cost", 0))]
 	button.focus_mode = Control.FOCUS_NONE
-	button.add_theme_font_size_override("font_size", 14)
+	button.add_theme_font_size_override("font_size", 15)
 	button.add_theme_color_override("font_color", COLOR_CERAMIC)
 	button.add_theme_color_override("font_hover_color", COLOR_HELIX)
 	button.add_theme_color_override("font_pressed_color", COLOR_BASALT)
@@ -697,13 +798,17 @@ func _refresh_hud() -> void:
 	if _hud_ore == null:
 		return
 	var rates := _compute_rates()
-	_hud_ore.text = "MENA      %d      (%+.1f/s)" % [economy.ore, rates["ore"]]
-	_hud_energy.text = "ENERGIA   %d      (%+.1f/s)" % [economy.energy, rates["energy"]]
+	_hud_ore.text = "%d" % economy.ore
+	_hud_ore_rate.text = "%+.1f/s" % rates["ore"]
+	_hud_ore_rate.add_theme_color_override("font_color", COLOR_LIMESTONE if rates["ore"] >= 0.0 else COLOR_DANGER)
+	_hud_energy.text = "%d" % economy.energy
+	_hud_energy_rate.text = "%+.1f/s" % rates["energy"]
+	_hud_energy_rate.add_theme_color_override("font_color", COLOR_LIMESTONE if rates["energy"] >= 0.0 else COLOR_DANGER)
 
 	if _hud_wave != null:
 		if enemy_ai != null and is_instance_valid(enemy_ai) and enemy_ai.target_forge != null:
 			var next_wave: float = enemy_ai.time_to_next_wave()
-			_hud_wave.text = "OLEADA %d EN  %d:%02d" % [
+			_hud_wave.text = "OLEADA %d  ·  %d:%02d" % [
 				enemy_ai.waves_spawned + 1, int(next_wave) / 60, int(next_wave) % 60]
 		else:
 			_hud_wave.text = ""
@@ -728,9 +833,9 @@ func _refresh_hud() -> void:
 				health += unit.current_health
 				max_health += unit.max_health
 	if count == 0:
-		_hud_selection.text = "SELECCION  -"
+		_hud_selection.text = "SELECCION  ·  —"
 	else:
-		_hud_selection.text = "SELECCION  %d UNIDAD(ES)   HP %d/%d" % [count, health, max_health]
+		_hud_selection.text = "SELECCION  ·  %d UNIDADES  ·  HP %d/%d" % [count, health, max_health]
 
 	for p_type in _build_buttons.keys():
 		var button: Button = _build_buttons[p_type]
@@ -738,7 +843,7 @@ func _refresh_hud() -> void:
 		var affordable: bool = economy.can_afford(int(data.get("ore_cost", 0)), int(data.get("energy_cost", 0)))
 		var active: bool = _placing_type == p_type
 		var prefix := "> " if active else ""
-		button.text = "%s%s  %d" % [prefix, BUILD_LABELS[p_type], int(data.get("ore_cost", 0))]
+		button.text = "%s%s   %d" % [prefix, BUILD_LABELS[p_type], int(data.get("ore_cost", 0))]
 		button.modulate = Color(1, 1, 1, 1) if affordable or active else Color(0.62, 0.56, 0.5, 1)
 
 func _show_hint(message: String, seconds: float) -> void:

@@ -116,39 +116,60 @@ func die() -> void:
     queue_free()
 
 func _build_visual() -> void:
-    var size := Vector3(1.2, 0.8, 1.4)
+    var body_color: Color = TEAM_COLORS[team % TEAM_COLORS.size()]
+    var dark := Color("#26241F")
+    var trim := Color("#E9E3D6") if team == 0 else Color("#C9B79A")
+    var iron := Color("#4A443A")
+    var size := Vector3(1.9, 1.1, 2.2)
+
     match unit_type:
         "tank":
-            size = Vector3(1.9, 1.0, 2.5)
+            size = Vector3(2.9, 1.6, 3.2)
+            _add_box("Hull", Vector3(2.2, 0.75, 3.0), Vector3(0, 0.72, 0), body_color)
+            _add_box("TrackL", Vector3(0.55, 0.5, 3.1), Vector3(-1.15, 0.32, 0), dark)
+            _add_box("TrackR", Vector3(0.55, 0.5, 3.1), Vector3(1.15, 0.32, 0), dark)
+            _add_box("Glacis", Vector3(1.9, 0.45, 0.8), Vector3(0, 1.05, -1.0), body_color)
+            _add_box("Turret", Vector3(1.7, 0.55, 1.6), Vector3(0, 1.3, 0.2), body_color)
+            _add_box("Barrel", Vector3(0.22, 0.22, 1.9), Vector3(0, 1.35, -1.35), iron)
+            _add_box("Stripe", Vector3(2.24, 0.1, 0.4), Vector3(0, 1.12, 1.0), trim)
+            _add_box("Exhaust", Vector3(0.2, 0.55, 0.2), Vector3(-0.8, 1.6, 0.9), iron)
         "artillery":
-            size = Vector3(1.6, 0.9, 2.2)
+            size = Vector3(2.4, 1.7, 3.4)
+            _add_box("Hull", Vector3(2.0, 0.65, 2.6), Vector3(0, 0.62, 0), body_color)
+            _add_box("TrackL", Vector3(0.5, 0.45, 2.7), Vector3(-1.05, 0.28, 0), dark)
+            _add_box("TrackR", Vector3(0.5, 0.45, 2.7), Vector3(1.05, 0.28, 0), dark)
+            _add_box("Mount", Vector3(1.2, 0.4, 1.2), Vector3(0, 1.05, 0.1), iron)
+            _add_box("Barrel", Vector3(0.24, 0.24, 3.5), Vector3(0, 1.55, -0.5), body_color, Vector3(-18, 0, 0))
+            _add_cylinder("Recoil", 0.26, 0.8, Vector3(0, 1.32, 0.6), iron, Vector3(90, 0, 0), 8)
+            _add_box("StabilizerL", Vector3(0.16, 0.16, 1.3), Vector3(-1.05, 0.8, 1.1), trim, Vector3(10, 0, 40))
+            _add_box("StabilizerR", Vector3(0.16, 0.16, 1.3), Vector3(1.05, 0.8, 1.1), trim, Vector3(10, 0, -40))
+            _add_box("Stripe", Vector3(2.05, 0.1, 0.35), Vector3(0, 0.98, 0.95), trim)
         "constructor":
-            size = Vector3(1.4, 0.9, 1.8)
+            size = Vector3(2.2, 2.0, 2.6)
+            _add_box("Hull", Vector3(1.9, 0.7, 2.4), Vector3(0, 0.65, 0), body_color)
+            _add_box("TrackL", Vector3(0.5, 0.45, 2.5), Vector3(-1.0, 0.3, 0), dark)
+            _add_box("TrackR", Vector3(0.5, 0.45, 2.5), Vector3(1.0, 0.3, 0), dark)
+            _add_box("Cab", Vector3(0.95, 0.8, 0.95), Vector3(0.45, 1.35, -0.5), body_color)
+            _add_box("Window", Vector3(0.6, 0.35, 0.06), Vector3(0.45, 1.45, -1.0), dark)
+            _add_cylinder("CraneBase", 0.42, 0.35, Vector3(-0.35, 1.15, 0.55), iron, Vector3.ZERO, 8)
+            _add_box("CraneArm", Vector3(0.2, 0.2, 2.8), Vector3(-0.35, 1.95, 0.85), body_color, Vector3(-42, 0, 0))
+            _add_box("Hook", Vector3(0.26, 0.5, 0.26), Vector3(-0.35, 2.75, -0.4), trim)
+            _add_box("Counterweight", Vector3(0.7, 0.5, 0.55), Vector3(-0.35, 1.25, 1.45), dark)
+            _add_box("Stripe", Vector3(1.95, 0.1, 0.35), Vector3(0, 1.02, -0.85), trim)
         _:
-            size = Vector3(1.0, 0.6, 1.2)
-
-    var body := MeshInstance3D.new()
-    body.name = "Body"
-    var box := BoxMesh.new()
-    box.size = size
-    body.mesh = box
-    var mat := StandardMaterial3D.new()
-    mat.albedo_color = TEAM_COLORS[team % TEAM_COLORS.size()]
-    mat.roughness = 1.0
-    mat.metallic = 0.0
-    body.material_override = mat
-    body.position.y = size.y * 0.5
-    add_child(body)
-
-    if unit_type == "artillery":
-        var barrel := MeshInstance3D.new()
-        barrel.name = "Barrel"
-        var barrel_mesh := BoxMesh.new()
-        barrel_mesh.size = Vector3(0.25, 0.25, 1.6)
-        barrel.mesh = barrel_mesh
-        barrel.material_override = mat
-        barrel.position = Vector3(0.0, size.y * 0.85, -size.z * 0.55)
-        add_child(barrel)
+            size = Vector3(1.9, 1.1, 2.2)
+            var wedge := PrismMesh.new()
+            wedge.size = Vector3(1.5, 0.7, 2.0)
+            var hull := MeshInstance3D.new()
+            hull.name = "Hull"
+            hull.mesh = wedge
+            hull.material_override = _make_material(body_color)
+            hull.position = Vector3(0, 0.35, 0)
+            add_child(hull)
+            _add_box("SkidL", Vector3(0.3, 0.22, 2.1), Vector3(-0.65, 0.13, 0), dark)
+            _add_box("SkidR", Vector3(0.3, 0.22, 2.1), Vector3(0.65, 0.13, 0), dark)
+            _add_box("Nose", Vector3(0.9, 0.14, 0.25), Vector3(0, 0.45, -0.95), trim)
+            _add_box("Antenna", Vector3(0.05, 0.9, 0.05), Vector3(0.55, 0.95, 0.6), iron)
 
     # Collision so the RTS cursor can pick the unit.
     var pick := StaticBody3D.new()
@@ -163,3 +184,37 @@ func _build_visual() -> void:
     shape.position.y = size.y * 0.5
     pick.add_child(shape)
     add_child(pick)
+
+func _make_material(color: Color) -> StandardMaterial3D:
+    var mat := StandardMaterial3D.new()
+    mat.albedo_color = color
+    mat.roughness = 1.0
+    mat.metallic = 0.0
+    return mat
+
+func _add_box(node_name: String, box_size: Vector3, pos: Vector3, color: Color, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+    var part := MeshInstance3D.new()
+    part.name = node_name
+    var mesh := BoxMesh.new()
+    mesh.size = box_size
+    part.mesh = mesh
+    part.material_override = _make_material(color)
+    part.position = pos
+    part.rotation_degrees = rot_deg
+    add_child(part)
+    return part
+
+func _add_cylinder(node_name: String, radius: float, height: float, pos: Vector3, color: Color, rot_deg: Vector3 = Vector3.ZERO, segments: int = 10) -> MeshInstance3D:
+    var part := MeshInstance3D.new()
+    part.name = node_name
+    var mesh := CylinderMesh.new()
+    mesh.top_radius = radius
+    mesh.bottom_radius = radius
+    mesh.height = height
+    mesh.radial_segments = segments
+    part.mesh = mesh
+    part.material_override = _make_material(color)
+    part.position = pos
+    part.rotation_degrees = rot_deg
+    add_child(part)
+    return part

@@ -97,8 +97,10 @@ La escena espera unos frames, guarda `docs/capturas/e3-01.png` a 1600×900 y sal
 **Requiere renderer:** en `--headless` no hay framebuffer y la escena se niega a
 escribir un PNG negro (sale con código 2 y un error explícito).
 
-La captura usa FOV 45 solo para encuadrar ambas bases en un solo cuadro; la
-cámara de juego se queda en los 35° del brief.
+La captura mantiene la cámara de juego (pitch 52°, yaw 45°, FOV 35°) y baja a
+~66 m de altura, enfocada entre la Forja y la fosa: entran la base con su
+repetidora, el escuadrón seleccionado, la veta con su pozo y el cráter. La
+cámara jugable arranca a 68 m y el jugador decide dónde mirar.
 
 ## Límites conocidos
 
