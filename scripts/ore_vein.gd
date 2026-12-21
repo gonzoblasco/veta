@@ -2,9 +2,22 @@ extends Node3D
 
 class_name OreVein
 
-@export var total_reserve: int = 1000
-@export var extraction_rate: int = 10 # per second
+signal depleted
 
-func _process(delta):
-    # Simple extraction simulation; pretend we have a drill attached.
-    pass
+@export var reserve: int = 1000
+@export var extraction_rate: float = 10.0 # per second
+
+func extract(delta: float) -> float:
+    if reserve <= 0:
+        return 0.0
+    var amount = extraction_rate * delta
+    if amount > reserve:
+        amount = reserve
+    reserve -= int(amount)
+    if reserve <= 0:
+        emit_signal("depleted")
+    return amount
+
+func is_depleted() -> bool:
+    return reserve <= 0
+
