@@ -37,6 +37,12 @@ func _ready() -> void:
     _test_unit_pick_collision()
     _test_build_ui_placement_mode()
     _test_hud_net_rates()
+    _test_audio_buses()
+    _test_audio_streams()
+    _test_audio_loop_flags()
+    _test_audio_playback_headless()
+    _test_audio_mute_and_master()
+    await _test_audio_game_hooks()
     _test_fog_reveal_states()
     _test_fog_hides_enemies()
     await _test_minimap()
@@ -405,6 +411,186 @@ func _test_hud_net_rates() -> void:
     _assert(main._hud_energy.text == "200" and main._hud_energy_rate.text == "+5.0/s", "HUD energy line shows amount and net rate")
     _assert("OLEADA" in main._hud_wave.text, "HUD shows the wave countdown")
     main.queue_free()
+
+# --- audio ---------------------------------------------------------------
+
+func _audio() -> Node:
+    return get_node_or_null("/root/AudioManager")
+
+func _test_audio_buses() -> void:
+    print("-- audio buses --")
+    var audio = _audio()
+    _assert(audio != null, "AudioManager autoload exists")
+    if audio == null:
+        return
+    _assert(AudioServer.get_bus_index("Master") == 0, "Master bus is the engine default at index 0")
+    var music_index := AudioServer.get_bus_index("Music")
+    var sfx_index := AudioServer.get_bus_index("SFX")
+    _assert(music_index > 0, "Music bus exists")
+    _assert(sfx_index > 0, "SFX bus exists")
+    _assert(AudioServer.get_bus_send(music_index) == "Master", "Music bus feeds Master")
+    _assert(AudioServer.get_bus_send(sfx_index) == "Master", "SFX bus feeds Master")
+    # The music bed sits below 0 dB, and an alert must duck it 6 dB further.
+    audio.clear_duck()
+    var base_db := AudioServer.get_bus_volume_db(music_index)
+    audio.duck_seconds(0.5)
+    _assert(is_equal_approx(AudioServer.get_bus_volume_db(music_index), base_db - 6.0), "an alert ducks the Music bus by 6 dB")
+    audio.clear_duck()
+    _assert(is_equal_approx(AudioServer.get_bus_volume_db(music_index), base_db), "the music returns to its base level")
+
+func _test_audio_streams() -> void:
+    print("-- audio streams --")
+    var audio = _audio()
+    if audio == null:
+        _assert(false, "audio manager available for stream checks")
+        return
+    var expected := [
+        "hud_click", "build_complete", "drill_loop", "tank_shot", "artillery_shot",
+        "unit_death", "wave_alarm", "victory", "defeat", "ambient_loop",
+    ]
+    var missing: Array = []
+    for stream_name in expected:
+        if not audio.streams.has(stream_name):
+            missing.append(stream_name)
+    _assert(missing.is_empty(), "the nine effects and the ambient bed are generated")
+    _assert(audio.stream_names().size() >= 9, "at least nine non-empty streams exist")
+
+    var all_valid := true
+    for stream_name in audio.streams:
+        var stream: AudioStreamWAV = audio.streams[stream_name]
+        if not (stream is AudioStreamWAV):
+            all_valid = false
+            continue
+        if stream.data.is_empty() or stream.format != AudioStreamWAV.FORMAT_16_BITS or stream.mix_rate != 44100:
+            all_valid = false
+    _assert(all_valid, "every stream is PCM 16-bit at 44.1 kHz with sample data")
+
+    var click: AudioStreamWAV = audio.streams.get("hud_click")
+    _assert(click != null and absf(float(click.data.size() / 2) / 44100.0 - 0.04) < 0.002, "the HUD click is 40 ms long")
+
+func _test_audio_loop_flags() -> void:
+    print("-- audio loops --")
+    var audio = _audio()
+    if audio == null:
+        _assert(false, "audio manager available for loop checks")
+        return
+    var drill: AudioStreamWAV = audio.streams.get("drill_loop")
+    var ambient: AudioStreamWAV = audio.streams.get("ambient_loop")
+    _assert(drill != null and drill.loop_mode == AudioStreamWAV.LOOP_FORWARD, "drill loop uses LOOP_FORWARD")
+    _assert(drill != null and drill.loop_end > 0 and drill.loop_end == drill.data.size() / 2, "drill loop_end covers the whole stream")
+    _assert(drill != null and absf(float(drill.loop_end) / 44100.0 - 1.0) < 0.001, "drill loop is one second")
+    _assert(ambient != null and ambient.loop_mode == AudioStreamWAV.LOOP_FORWARD, "ambient bed uses LOOP_FORWARD")
+    _assert(ambient != null and ambient.loop_end > 0 and ambient.loop_end == ambient.data.size() / 2, "ambient loop_end covers the whole stream")
+    _assert(ambient != null and absf(float(ambient.loop_end) / 44100.0 - 16.0) < 0.001, "ambient bed is exactly 16 s")
+
+func _test_audio_playback_headless() -> void:
+    print("-- audio playback --")
+    var audio = _audio()
+    if audio == null:
+        _assert(false, "audio manager available for playback")
+        return
+    audio.stop_loop()
+    audio.last_sfx = ""
+    var before: int = audio.sfx_count
+    _assert(audio.play_sfx("hud_click"), "playing an SFX succeeds with the dummy driver")
+    _assert(audio.sfx_count == before + 1 and audio.last_sfx == "hud_click", "play_sfx records the last effect")
+    var player: AudioStreamPlayer = audio._sfx_players[0]
+    _assert(player.stream is AudioStreamWAV, "the SFX pool receives the generated stream")
+    _assert(audio.play_loop("drill_loop") and audio.current_loop == "drill_loop", "the drill loop starts")
+    audio.stop_loop()
+    _assert(audio.current_loop == "", "the drill loop stops")
+
+func _test_audio_mute_and_master() -> void:
+    print("-- audio mute / master --")
+    var audio = _audio()
+    if audio == null:
+        _assert(false, "audio manager available for mute checks")
+        return
+    audio.set_muted(false)
+    audio.adjust_master(10)
+    _assert(not audio.muted and not AudioServer.is_bus_mute(0), "Master starts unmuted")
+
+    var mute_key := InputEventKey.new()
+    mute_key.pressed = true
+    mute_key.keycode = KEY_M
+    audio._unhandled_input(mute_key)
+    _assert(audio.muted and AudioServer.is_bus_mute(0), "M mutes the Master bus")
+    audio._unhandled_input(mute_key)
+    _assert(not audio.muted and not AudioServer.is_bus_mute(0), "M unmutes the Master bus")
+
+    var minus_key := InputEventKey.new()
+    minus_key.pressed = true
+    minus_key.keycode = KEY_MINUS
+    audio._unhandled_input(minus_key)
+    _assert(audio.master_level == 9, "minus lowers Master one 10% step")
+    _assert(absf(AudioServer.get_bus_volume_db(0) - linear_to_db(0.9)) < 0.01, "Master volume follows the 10% step")
+    var plus_key := InputEventKey.new()
+    plus_key.pressed = true
+    plus_key.keycode = KEY_PLUS
+    audio._unhandled_input(plus_key)
+    _assert(audio.master_level == 10, "plus raises Master back to full")
+
+    audio.adjust_master(-10)
+    _assert(audio.master_level == 0 and audio.muted and AudioServer.is_bus_mute(0), "the bottom step mutes Master")
+    audio.adjust_master(10)
+    _assert(audio.master_level == 10 and not audio.muted, "the top step restores full volume")
+
+func _test_audio_game_hooks() -> void:
+    print("-- audio hooks --")
+    var audio = _audio()
+    if audio == null:
+        _assert(false, "audio manager available for game hooks")
+        return
+    var main = MAIN_SCENE.instantiate()
+    add_child(main)
+    _assert(main.audio == audio, "main binds the AudioManager autoload")
+
+    var tank = main.get_node_or_null("World/PlayerTank")
+    _assert(tank != null and tank.fired.is_connected(Callable(main, "_on_unit_fired")), "player unit fire is wired to audio")
+    _assert(main.enemy_ai.wave_spawned.is_connected(Callable(main, "_on_wave_spawned")), "the enemy wave signal is wired to audio")
+    _assert(main.selection.selection_changed.is_connected(Callable(main, "_on_selection_changed")), "HUD selection ticks are wired to audio")
+
+    audio.last_sfx = ""
+    main._on_build_pressed(StructureScript.Type.SOLAR)
+    _assert(audio.last_sfx == "hud_click", "a build-menu click ticks")
+    main._cancel_placement()
+
+    audio.last_sfx = ""
+    var built: Dictionary = main.build_manager.place_structure_checked(StructureScript.Type.SOLAR, Vector3(12, 0, 12), 0)
+    _assert(built["ok"], "test solar is placed on open ground")
+    _assert(audio.last_sfx == "build_complete", "a finished build plays the completion hit")
+
+    main._sync_drill_audio()
+    _assert(audio.current_loop == "drill_loop", "the starting drill runs the extraction loop")
+
+    var spawned: Array = main.enemy_ai.spawn_wave()
+    _assert(spawned.size() == 3, "the wave spawns three units")
+    _assert(audio.last_sfx == "wave_alarm", "an enemy wave plays the two-tone alarm")
+    _assert(audio.is_music_ducked(), "the wave alarm ducks the music bed")
+
+    # Real shot: put the player tank in range of the enemy tank and step combat.
+    var enemy = main.get_node_or_null("World/EnemyTank")
+    if enemy != null and tank != null:
+        tank.global_position = enemy.global_position + Vector3(2.0, 0, 0)
+        tank.attack_timer = 0.0
+        tank.attack_target = enemy
+        audio.last_sfx = ""
+        tank._physics_process(0.016)
+        _assert(audio.last_sfx == "tank_shot", "a tank shot plays its cannon")
+        audio.last_sfx = ""
+        enemy.take_damage(10000)
+        _assert(audio.last_sfx == "unit_death", "a destroyed unit plays the explosion")
+
+    main.enemy_forge.take_damage(5000)
+    _assert(audio.last_sfx == "victory", "destroying the enemy forge plays the victory sting")
+    _assert(audio.is_music_ducked(), "the end screen keeps the music ducked")
+
+    get_tree().paused = false
+    for unit in spawned:
+        if is_instance_valid(unit):
+            unit.free()
+    main.queue_free()
+    await get_tree().process_frame
 
 # --- fog of war ----------------------------------------------------------
 

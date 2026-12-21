@@ -1,3 +1,6 @@
 [application]
 config_version=4
 run/main_scene="res://scenes/main.tscn"
+
+[autoload]
+AudioManager="*res://scripts/audio_manager.gd"

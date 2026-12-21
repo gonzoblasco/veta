@@ -1,4 +1,4 @@
-# VETA — corte E4 jugable
+# VETA — corte E6 jugable
 
 _[English overview](README.en.md)_
 
@@ -8,8 +8,8 @@ de la Forja, niebla de guerra por celdas y minimapa táctico. Todo se construye 
 mallas primitivas y materiales planos en código: no hay assets externos.
 
 - **Motor:** Godot 4.7.2 (GDScript, sin plugins).
-- **Estado:** P0 del corte E3 completo; E4 (niebla + minimapa) implementado. Deuda conocida al final.
-- **Documentos:** `docs/E3-SLICE.md` (alcance), `docs/E4-FOG-MINIMAP.md` (niebla y minimapa), `docs/BRIEF-GRAFICO.md` (dirección de arte).
+- **Estado:** P0 del corte E3 completo; E4 (niebla + minimapa), E5 (navegación) y E6 (audio sintetizado) implementados. Deuda conocida al final.
+- **Documentos:** `docs/E3-SLICE.md` (alcance), `docs/E4-FOG-MINIMAP.md` (niebla y minimapa), `docs/E5-NAVIGATION.md` (navegación), `docs/E6-AUDIO.md` (audio), `docs/BRIEF-GRAFICO.md` (dirección de arte).
 
 ## Cómo correr
 
@@ -37,6 +37,8 @@ La escena principal es `scenes/main.tscn`. Arranca con la Forja propia en
 | Construir | botones del catálogo inferior (Pozo, Repetidora, Refinería, Solar) |
 | Cancelar construcción | clic derecho o `Esc` |
 | Enfocar cámara | clic izquierdo en el minimapa |
+| Silenciar audio | `M` (mute del bus Master) |
+| Volumen general | `+` / `-` en pasos de 10% |
 
 La cámara mantiene inclinación fija de 52° y yaw inicial de 45°: no sigue unidades
 ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
@@ -79,6 +81,16 @@ ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
   ortográfica cenital sobre el mismo mundo, más blips de facción para vetas,
   Forjas, estructuras y unidades. Borde ámbar de 1 px, fondo basalto, sin glass.
   Un clic mueve el foco de la cámara al punto correspondiente.
+- **Audio sintetizado** (`scripts/audio_manager.gd`, autoload): buses `Master`,
+  `Music` y `SFX`; todos los sonidos se generan en runtime como `AudioStreamWAV`
+  PCM 16-bit a 44,1 kHz (envolventes, senos, cuadradas y ruido), sin archivos ni
+  samples. Nueve efectos (clic de HUD, construcción, loop de pozo, disparo de
+  tanque, artillería, explosión, alarma de oleada, victoria y derrota) y un loop
+  industrial de 16 s a 75 BPM con drone grave, pulso metálico y ruido filtrado.
+  El loop de pozo sigue el estado real de extracción; la música baja 6 dB en
+  alertas y pantallas de fin. `M` mutea y `+`/`-` ajustan el Master en 10%. En
+  headless el driver de audio es dummy: la suite verifica el API y los streams,
+  no la reproducción audible.
 
 ### Estructuras
 
@@ -96,11 +108,14 @@ ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
 timeout 60 godot --headless --path . --scene res://tests/run_tests.tscn
 ```
 
-Suite headless con 88 casos: economía, extracción y agotamiento, costos,
+Suite headless con 157 casos: economía, extracción y agotamiento, costos,
 validación de colocación, daño/muerte, victoria/derrota, oleadas, movimiento,
 cámara (clamp de zoom y foco), grupos de control, colisión pickable, tasas del
-HUD, niebla (celdas visibles, exploradas y lejanas, enemigos ocultos) y minimapa
-(textura, blips, posición y clic). Sale con código 0 solo si todos pasan.
+HUD, niebla (celdas visibles, exploradas y lejanas, enemigos ocultos), minimapa
+(textura, blips, posición y clic) y audio (autoload, buses, diez streams PCM,
+flags de loop, reproducción headless, mute con `M`, pasos de volumen y hooks de
+construcción, disparo, muerte, oleada y pantalla final). Sale con código 0 solo
+si todos pasan.
 
 ## Captura
 
@@ -121,14 +136,14 @@ arranca a 68 m y el jugador decide dónde mirar.
 
 ## Límites conocidos
 
-- Sin sonido ni reparación con constructor (P1); sin pathfinding, audio, balance
-  ni niebla por altura: quedan fuera del corte E4.
+- Audio del corte E6: sin sonido posicional 3D, voces, música dinámica por capas
+  ni ajustes de audio en menú. La mezcla no está masterizada.
+- Sin reparación con constructor (P1); sin balance fino ni niebla por altura.
 - La niebla es por celda y de un solo equipo: no hay visión compartida entre
   aliados ni memoria de posiciones enemigas vistas.
 - La IA enemiga es un director de oleadas con economía espejo simplificada, no
   un oponente completo.
 - Un solo mapa de 120×120 m; el terreno decorativo (caminos, rocas, pretiles)
   es cosmético y no bloquea.
-- Sin balance fino de costos ni tiempos.
 - La captura necesita entorno con ventana; en CI sin display solo corre headless
   la suite de tests.

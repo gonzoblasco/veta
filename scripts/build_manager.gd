@@ -11,6 +11,9 @@ const DRILL_SNAP_RADIUS := 5.0
 const MIN_STRUCTURE_SPACING := 3.0
 
 var economy = null
+# Emitted after a structure is placed and registered. The audio and HUD layers
+# listen to this instead of polling the list.
+signal structure_built(structure, p_team)
 # Enemy structures tick against their own pool when this is set; otherwise
 # they share `economy` (the headless unit tests rely on the shared case).
 var enemy_economy = null
@@ -41,6 +44,9 @@ func place_structure(p_type: int, position: Vector3, vein = null, p_team: int = 
 	if world:
 		world.add_child(struct)
 	structures.append(struct)
+	if struct.has_signal("built"):
+		struct.built.emit()
+	structure_built.emit(struct, p_team)
 	return true
 
 # Returns {ok, reason, position, vein}. `position` is the resolved spot (a

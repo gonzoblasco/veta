@@ -49,6 +49,9 @@ var _nav_destination: Vector3 = Vector3.ZERO
 var _has_nav_destination: bool = false
 
 signal died(unit)
+# Emitted on every shot that actually lands damage; the audio layer maps it to
+# the weapon sound so combat is audible without positional audio.
+signal fired(unit)
 
 const TEAM_COLORS = [Color("#D9A21B"), Color("#B04A2A")] # Helix amber, Oxido rust
 
@@ -76,6 +79,7 @@ func _update_movement(delta: float) -> void:
             if attack_timer <= 0.0 and damage > 0:
                 attack_target.take_damage(damage)
                 attack_timer = attack_cooldown
+                fired.emit(self)
             return
         _step_towards(target_pos, delta)
     elif has_move_target:

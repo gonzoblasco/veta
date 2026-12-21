@@ -11,6 +11,9 @@ class_name EnemyAI
 @export var enabled: bool = true
 
 var time_since_last_wave: float = 0.0
+# Emitted once per dispatched wave; the audio layer raises the alarm and ducks
+# the music from this signal.
+signal wave_spawned(wave_index: int)
 var spawn_point: Node3D = null
 var target_forge: Node3D = null
 var spawn_parent: Node = null
@@ -64,4 +67,5 @@ func spawn_wave() -> Array:
         spawned.append(unit)
     waves_spawned += 1
     print("EnemyAI: wave %d spawned (%d units) at %s" % [waves_spawned, spawned.size(), str(spawn_point.global_position)])
+    wave_spawned.emit(waves_spawned)
     return spawned

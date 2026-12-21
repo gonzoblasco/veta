@@ -84,6 +84,9 @@ var camera = null
 var fog
 var minimap
 var navigation
+# Autoload from project.godot; null when the manager is missing, so the slice
+# still boots and runs silent.
+var audio = null
 
 var _hud_ore: Label
 var _hud_ore_rate: Label
@@ -93,6 +96,7 @@ var _hud_alert: Label
 var _hud_wave: Label
 var _hud_selection: Label
 var _hud_hint: Label
+var _hud_audio: Label
 var _hint_panel: Panel
 var _build_buttons: Dictionary = {}
 var _hud_timer: float = 0.0
@@ -105,6 +109,7 @@ var _ghost_valid: bool = false
 var _hint_timer: float = 0.0
 var _alert_text: String = ""
 var _alert_timer: float = 0.0
+var _drill_audio_timer: float = 0.0
 
 func _ready():
 	_build_environment()
@@ -147,6 +152,7 @@ func _ready():
 	_setup_selection()
 	_setup_fog()
 	_build_hud()
+	_setup_audio()
 
 	print("VETA E3 slice ready: map %.0fx%.0f, player forge %s, enemy forge %s" % [
 		MAP_SIZE, MAP_SIZE, str(PLAYER_FORGE_POS), str(ENEMY_FORGE_POS)])
@@ -159,6 +165,10 @@ func _process(delta: float) -> void:
 		_update_ghost(get_viewport().get_mouse_position())
 	_hint_timer = maxf(_hint_timer - delta, 0.0)
 	_alert_timer = maxf(_alert_timer - delta, 0.0)
+	_drill_audio_timer -= delta
+	if _drill_audio_timer <= 0.0:
+		_drill_audio_timer = 0.5
+		_sync_drill_audio()
 	if _hint_timer <= 0.0 and _hud_hint != null:
 		if _placing_type >= 0:
 			_hud_hint.text = _placement_instruction()
@@ -520,6 +530,8 @@ func _setup_fog() -> void:
 func _on_build_pressed(p_type: int) -> void:
 	if _game_over:
 		return
+	if audio != null:
+		audio.play_sfx("hud_click")
 	if _placing_type == p_type:
 		_cancel_placement()
 		return
@@ -632,6 +644,105 @@ func _unhandled_input(event: InputEvent) -> void:
 		_cancel_placement()
 		get_viewport().set_input_as_handled()
 
+# --- audio ---------------------------------------------------------------
+
+# Audio is wired to real game signals, not polled state: structure_built for
+# the build hit, unit.fired and unit.died for combat, wave_spawned for the
+# alarm, and game_over for the end sting. The drill loop follows the actual
+# drill state (a drill on a live vein) so it stops on depletion or game over.
+func _setup_audio() -> void:
+	audio = get_node_or_null("/root/AudioManager")
+	if audio == null:
+		return
+	audio.clear_duck()
+	audio.play_music()
+	build_manager.structure_built.connect(_on_structure_built)
+	if selection != null and is_instance_valid(selection):
+		selection.selection_changed.connect(_on_selection_changed)
+	if enemy_ai != null and is_instance_valid(enemy_ai) and enemy_ai.has_signal("wave_spawned"):
+		enemy_ai.wave_spawned.connect(_on_wave_spawned)
+	get_tree().node_added.connect(_on_node_added)
+	for child in world.get_children():
+		_hook_unit(child)
+
+func _on_node_added(node: Node) -> void:
+	# Groups are populated in the child's _ready, after node_added fires, so the
+	# hook is deferred and re-checks membership.
+	if node is Node3D:
+		_hook_unit.call_deferred(node)
+
+func _hook_unit(node) -> void:
+	if audio == null or node == null or not is_instance_valid(node):
+		return
+	if not (node is Node3D) or not node.is_in_group("unit"):
+		return
+	if not _in_own_world(node) or node.has_meta("veta_audio_hook"):
+		return
+	node.set_meta("veta_audio_hook", true)
+	if node.has_signal("fired"):
+		node.fired.connect(_on_unit_fired)
+	if node.has_signal("died"):
+		node.died.connect(_on_unit_died_audio)
+
+func _in_own_world(node: Node) -> bool:
+	var current: Node = node.get_parent()
+	while current != null:
+		if current == world:
+			return true
+		current = current.get_parent()
+	return false
+
+func _on_unit_fired(unit) -> void:
+	if audio == null or unit == null or not is_instance_valid(unit):
+		return
+	match unit.unit_type:
+		"tank":
+			audio.play_sfx("tank_shot")
+		"artillery":
+			audio.play_sfx("artillery_shot")
+
+func _on_unit_died_audio(_unit) -> void:
+	if audio == null:
+		return
+	audio.play_sfx("unit_death")
+
+func _on_structure_built(_structure, p_team: int) -> void:
+	if p_team != 0:
+		return
+	if audio != null:
+		audio.play_sfx("build_complete")
+	_sync_drill_audio()
+
+func _on_selection_changed() -> void:
+	if audio != null:
+		audio.play_sfx("hud_click")
+
+func _on_wave_spawned(wave_index: int) -> void:
+	if audio != null:
+		audio.play_sfx("wave_alarm")
+	_set_alert("OLEADA ENEMIGA %d" % wave_index, 4.0)
+
+func _sync_drill_audio() -> void:
+	if audio == null:
+		return
+	var active := false
+	for s in build_manager.structures:
+		if s == null or not is_instance_valid(s) or s.team != 0:
+			continue
+		if not s.has_method("is_drill") or not s.is_drill():
+			continue
+		if s.linked_vein != null and is_instance_valid(s.linked_vein) and s.linked_vein.reserve > 0:
+			active = true
+			break
+	if active:
+		audio.play_loop("drill_loop")
+	else:
+		audio.stop_loop()
+
+func _exit_tree() -> void:
+	if audio != null and is_instance_valid(audio):
+		audio.stop_loop()
+
 # --- HUD -----------------------------------------------------------------
 
 func _make_hud_label(parent: Node, pos: Vector2, font_size: int, color: Color) -> Label:
@@ -691,6 +802,7 @@ func _build_hud() -> void:
 	_hud_energy_rate.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	_hud_alert = _make_hud_label(root, Vector2(16, 156), 15, COLOR_DANGER)
+	_hud_audio = _make_hud_label(root, Vector2(16, 184), 13, COLOR_LIMESTONE)
 
 	var wave := _make_panel(root, "WavePanel")
 	wave.anchor_left = 1.0
@@ -863,6 +975,12 @@ func _refresh_hud() -> void:
 		else:
 			_hud_alert.text = ""
 
+	if _hud_audio != null:
+		if audio != null:
+			_hud_audio.text = "AUDIO %s  ·  M mute  ·  +/- volumen" % audio.master_label()
+		else:
+			_hud_audio.text = ""
+
 	var count := 0
 	var health := 0
 	var max_health := 0
@@ -899,9 +1017,13 @@ func _set_alert(message: String, seconds: float) -> void:
 	_alert_timer = seconds
 	if _hud_alert != null:
 		_hud_alert.text = message
+	# An alert is exactly the moment the ambient bed must step back.
+	if audio != null:
+		audio.duck_seconds(seconds)
 
 func _on_vein_depleted() -> void:
 	_set_alert("VETA AGOTADA", 6.0)
+	_sync_drill_audio()
 
 # --- win / lose ----------------------------------------------------------
 
@@ -921,6 +1043,10 @@ func game_over(winner: int, cause: String) -> void:
 		selection.enabled = false
 	if enemy_ai != null and is_instance_valid(enemy_ai):
 		enemy_ai.enabled = false
+	if audio != null:
+		audio.stop_loop()
+		audio.play_sfx("victory" if winner == 0 else "defeat")
+		audio.set_ducked(true)
 
 	var layer := CanvasLayer.new()
 	layer.name = "GameOver"
