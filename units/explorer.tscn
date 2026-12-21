@@ -4,8 +4,9 @@
 
 [node name="Explorer" type="Node3D"]
 script = ExtResource(1)
-health = 80
+max_health = 80
 speed = 8.0
-attack_damage = 5
+damage = 5
 attack_range = 1.5
+team = 0
 

@@ -3,6 +3,7 @@ extends Node
 class_name BuildManager
 
 const Structure = preload("res://scripts/structure.gd")
+const Forge = preload("res://scripts/forge.gd")
 
 var economy = null
 var structures: Array = []
@@ -20,10 +21,17 @@ func place_structure(p_type: int, position: Vector3, vein = null) -> bool:
     # Deduct cost
     economy.spend(ore_cost, energy_cost)
     # Create structure instance
-    var struct = Structure.new(p_type, vein)
-    struct.placement = position
-    structures.append(struct)
-    return true
+    if p_type == Structure.Type.FORGE:
+        var struct = Forge.new()
+        struct.placement = position
+        # Set forge team based on placement? For now default team 0; tests set team later
+        structures.append(struct)
+        return true
+    else:
+        var struct = Structure.new(p_type, vein)
+        struct.placement = position
+        structures.append(struct)
+        return true
 
 func get_structures() -> Array:
     return structures

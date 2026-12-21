@@ -2,7 +2,7 @@ extends Node3D
 
 class_name Structure
 
-enum Type { DRILL, RELAY, REFINERY, SOLAR }
+enum Type { DRILL, RELAY, REFINERY, SOLAR, FORGE }
 
 signal built
 
@@ -36,7 +36,15 @@ const DATA = {
         "power_draw": 15.0, # generates 15 energy per second
         "network_radius": 25.0,
         "extraction_rate": 0.0,
-        "extraction_bonus": 1.0
+        "extraction_bonus": 1.0,
+    },
+    Type.FORGE: {
+        "ore_cost": 0,
+        "energy_cost": 0,
+        "power_draw": 0.0,
+        "network_radius": 40.0,
+        "extraction_rate": 0.0,
+        "max_health": 1000
     }
 }
 
@@ -49,6 +57,11 @@ var extraction_bonus: float = 1.0
 var linked_vein = null
 var placement: Vector3 = Vector3.ZERO
 
+# Additional fields for health and team (used by FORGE)
+var max_health: int = 0
+var health: int = 0
+var team: int = 0
+
 func _init(p_type: int = Type.DRILL, p_vein = null):
     type = p_type
     var d = DATA.get(type, {})
@@ -57,10 +70,11 @@ func _init(p_type: int = Type.DRILL, p_vein = null):
     power_draw = d.get("power_draw", 0.0)
     network_radius = d.get("network_radius", 0.0)
     extraction_bonus = d.get("extraction_bonus", 1.0)
+    health = max_health
     linked_vein = p_vein
 
 func provides_network() -> bool:
-    return type == Type.RELAY or type == Type.SOLAR
+    return type == Type.RELAY or type == Type.SOLAR or type == Type.FORGE
 
 func is_drill() -> bool:
     return type == Type.DRILL

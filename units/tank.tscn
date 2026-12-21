@@ -4,8 +4,9 @@
 
 [node name="Tank" type="Node3D"]
 script = ExtResource(1)
-health = 200
+max_health = 200
 speed = 4.0
-attack_damage = 25
+damage = 25
 attack_range = 3.0
+team = 1
 

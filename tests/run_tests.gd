@@ -1,5 +1,7 @@
 extends Node
 
+var unit_died = false
+
 # Economy and structure integration tests for VETA E3 slice P0 (economy only)
 
 func _ready():
@@ -90,7 +92,86 @@ func _ready():
     _assert(not fail_place, "building blocked when insufficient ore")
 
     print("ALL ECONOMY TESTS PASS")
+    # Continue with combat and AI tests
+    # ---------------------------------------------------------------------
+    # Combat test: unit takes damage and dies
+    var Unit = preload("res://scripts/unit.gd")
+    var unit_scene = preload("res://units/tank.tscn")
+    var test_unit = unit_scene.instantiate()
+    add_child(test_unit)
+    test_unit.connect("died", Callable(self, "_on_test_unit_died"))
+    # Deal damage equal to its max health to trigger death
+    test_unit.take_damage(test_unit.max_health)
+    _assert(unit_died, "unit takes damage and dies")
+    # Cleanup unit
+    if is_instance_valid(test_unit):
+        test_unit.queue_free()
+    # ---------------------------------------------------------------------
+    # Forge destruction triggers game_over
+    var main_scene = preload("res://scenes/main.tscn").instantiate()
+    add_child(main_scene)
+    var player_forge = main_scene.get_node_or_null("PlayerForge")
+    _assert(player_forge != null, "player forge exists")
+    # Damage forge heavily
+    player_forge.take_damage(2000)
+    # game_over should have paused the tree
+    _assert(get_tree().paused, "forge destruction triggers game_over")
+    # Cleanup main scene (optional, tree is paused)
+
+    # ---------------------------------------------------------------------
+    # Enemy AI wave test
+    var enemy_ai = preload("res://scripts/enemy_ai.gd").new()
+    enemy_ai.wave_interval = 3.0
+    # Create dummy spawn point node for enemy AI
+    var spawn_node = Node3D.new()
+    spawn_node.name = "EnemySpawn"
+    spawn_node.position = Vector3(0, 0, 0)
+    add_child(spawn_node)
+    enemy_ai.spawn_point = spawn_node
+    # Reuse player_forge if still valid; otherwise create a temporary forge
+    if player_forge == null:
+        player_forge = preload("res://scripts/forge.gd").new()
+        player_forge.name = "TempPlayerForge"
+        add_child(player_forge)
+    enemy_ai.target_forge = player_forge
+    add_child(enemy_ai)
+    var before_units = get_child_count()
+    enemy_ai._process(3.1)
+    var after_units = get_child_count()
+    var new_units = after_units - before_units
+    _assert(new_units == 3, "wave spawns 3 units")
+    var all_target = true
+    for child in get_children():
+        if child.has_method("take_damage") and child != test_unit:
+            if child.attack_target != player_forge:
+                all_target = false
+                break
+    _assert(all_target, "wave units target player forge")
+    # Cleanup spawned units and AI
+    for child in get_children():
+        if child.has_method("take_damage") and child != test_unit:
+            child.queue_free()
+    enemy_ai.queue_free()
+    spawn_node.queue_free()
+    main_scene.queue_free()
+    # ---------------------------------------------------------------------
+    # Unit movement test
+    var mover_scene = preload("res://units/explorer.tscn")
+    var mover = mover_scene.instantiate()
+    add_child(mover)
+    var start_dist = mover.global_transform.origin.distance_to(Vector3(10,0,0))
+    mover.move_target = Vector3(10,0,0)
+    # Simulate physics processing for 1 second
+    mover._physics_process(1.0)
+    var end_dist = mover.global_transform.origin.distance_to(Vector3(10,0,0))
+    _assert(end_dist < start_dist, "unit moves closer to target on physics process")
+    mover.queue_free()
+
+    print("ALL COMBAT AND AI TESTS PASS")
     get_tree().quit(0)
+
+func _on_test_unit_died(unit):
+    unit_died = true
 
 func _assert(condition: bool, msg: String) -> void:
     if condition:
