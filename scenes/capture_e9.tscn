@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/capture_e9.gd" id="1_capture_e9"]
+
+[node name="CaptureE9" type="Node"]
+script = ExtResource("1_capture_e9")
