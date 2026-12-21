@@ -27,6 +27,27 @@ var attack_move: bool = false
 var attack_target: Node3D = null
 var _scan_timer: float = 0.0
 
+# --- navigation / separation (E5) ---------------------------------------
+# Units path through the NavigationRegion3D built by scripts/navigation.gd.
+# When no navigation node exists (isolated unit tests) they fall back to the
+# old straight-line movement.
+const SEPARATION_RADIUS := 1.2
+# Cap the shove at a fraction of the unit's own step so separation never
+# cancels an approach: a unit still closes 60% of its step while being pushed.
+const SEPARATION_STEP_FRACTION := 0.4
+const ARRIVE_DISTANCE := 0.5
+# A chase target that drifted further than this re-paths; a plain move keeps
+# its destination and never re-paths per frame.
+const REPATH_MIN_DISTANCE := 0.75
+
+var navigation: Node = null
+var navigation_agent: NavigationAgent3D = null
+# Number of explicit path requests; tests use it to prove that an unchanged
+# destination does not re-path.
+var path_updates: int = 0
+var _nav_destination: Vector3 = Vector3.ZERO
+var _has_nav_destination: bool = false
+
 signal died(unit)
 
 const TEAM_COLORS = [Color("#D9A21B"), Color("#B04A2A")] # Helix amber, Oxido rust
@@ -36,26 +57,33 @@ func _ready() -> void:
     add_to_group("unit")
     add_to_group("team_%d" % team)
     _build_visual()
+    _setup_navigation_agent()
 
 func _physics_process(delta: float) -> void:
     if current_health <= 0:
         return
     attack_timer = maxf(attack_timer - delta, 0.0)
     _scan_for_target(delta)
+    _update_movement(delta)
+    _apply_separation(delta)
 
+func _update_movement(delta: float) -> void:
     if _valid_target():
         var target_pos: Vector3 = attack_target.global_position
-        var distance := global_position.distance_to(target_pos)
-        if distance <= attack_range:
+        if _flat_distance(target_pos) <= attack_range:
             # In range: hold position and fire when the cooldown allows it.
             has_move_target = false
             if attack_timer <= 0.0 and damage > 0:
                 attack_target.take_damage(damage)
                 attack_timer = attack_cooldown
-        else:
-            _move_towards(target_pos, delta)
+            return
+        _step_towards(target_pos, delta)
     elif has_move_target:
-        _move_towards(move_target, delta)
+        if _flat_distance(move_target) <= ARRIVE_DISTANCE:
+            has_move_target = false
+            return
+        if _step_towards(move_target, delta):
+            has_move_target = false
 
 func _valid_target() -> bool:
     return attack_target != null and is_instance_valid(attack_target)
@@ -84,23 +112,137 @@ func _scan_for_target(delta: float) -> void:
     if best != null:
         attack_target = best
 
-func _move_towards(target_pos: Vector3, delta: float) -> void:
-    var dir := target_pos - global_position
-    var distance := dir.length()
-    if distance < 0.01:
-        has_move_target = false
+func _setup_navigation_agent() -> void:
+    navigation_agent = NavigationAgent3D.new()
+    navigation_agent.name = "NavigationAgent"
+    navigation_agent.radius = 0.5
+    navigation_agent.height = 1.75
+    navigation_agent.path_desired_distance = 0.6
+    navigation_agent.target_desired_distance = ARRIVE_DISTANCE
+    navigation_agent.path_max_distance = 5.0
+    # Separation is handled by the units themselves; server avoidance would
+    # add its own velocity and fight the RTS move order.
+    navigation_agent.avoidance_enabled = false
+    add_child(navigation_agent)
+
+func _navigation_node() -> Node:
+    if navigation != null and is_instance_valid(navigation) and _is_navigation_live(navigation):
+        return navigation
+    navigation = null
+    for node in get_tree().get_nodes_in_group("navigation"):
+        if is_instance_valid(node) and _is_navigation_live(node):
+            navigation = node
+            return node
+    return null
+
+# A navigation region inside a scene that is being torn down (queue_free on an
+# ancestor) is not a valid fallback; its children are not marked individually.
+func _is_navigation_live(node: Node) -> bool:
+    var current: Node = node
+    while current != null:
+        if current.is_queued_for_deletion():
+            return false
+        current = current.get_parent()
+    return true
+
+# Nearest navigable point, or the raw point when the slice has no navmesh.
+func resolve_destination(point: Vector3) -> Vector3:
+    var nav := _navigation_node()
+    if nav != null and nav.has_method("clamp_point"):
+        return nav.clamp_point(point)
+    return Vector3(point.x, 0.0, point.z)
+
+func _flat_distance(point: Vector3) -> float:
+    return Vector2(point.x - global_position.x, point.z - global_position.z).length()
+
+func _flat_distance_between(a: Vector3, b: Vector3) -> float:
+    return Vector2(a.x - b.x, a.z - b.z).length()
+
+# Sets the agent destination only when it actually changed. `force` is for an
+# explicit order; a moving chase target re-paths once it drifts far enough.
+func _request_path(dest: Vector3, force: bool = false) -> void:
+    if navigation_agent == null:
         return
-    var travel := speed * delta
-    if travel >= distance:
-        global_position = target_pos
-        has_move_target = false
-    else:
-        global_position += dir.normalized() * travel
+    if not force and _has_nav_destination and _flat_distance_between(dest, _nav_destination) < REPATH_MIN_DISTANCE:
+        return
+    _nav_destination = dest
+    _has_nav_destination = true
+    navigation_agent.target_position = dest
+    path_updates += 1
+
+# Moves one step towards `dest`, following the agent's next path point. Returns
+# true when the destination is reached.
+func _step_towards(dest: Vector3, delta: float) -> bool:
+    var remaining := _flat_distance(dest)
+    if remaining <= ARRIVE_DISTANCE:
+        return true
+
+    var nav := _navigation_node()
+    if nav == null or navigation_agent == null:
+        _move_direct(dest, remaining, delta)
+        return false
+    if not nav.is_map_ready():
+        # A navmesh exists but the server has not synchronized yet: hold for a
+        # tick instead of walking a straight line that might cross the pit.
+        return false
+
+    _request_path(dest)
+    var next_point := navigation_agent.get_next_path_position()
+    var dir := next_point - global_position
+    dir.y = 0.0
+    if dir.length() < 0.05:
+        # The path query resolves one server tick after the order, and at a
+        # consumed waypoint the agent reports its own position: hold instead
+        # of aiming straight at `dest`, which could cut through the pit.
+        return false
+    global_position += dir.normalized() * minf(speed * delta, remaining)
+    return false
+
+func _move_direct(dest: Vector3, remaining: float, delta: float) -> void:
+    var dir := dest - global_position
+    dir.y = 0.0
+    if dir.length() < 0.01:
+        return
+    global_position += dir.normalized() * minf(speed * delta, remaining)
+
+# Soft local separation. Units closer than SEPARATION_RADIUS push each other
+# apart a capped fraction of their step, so there is no teleport and an
+# approach is never fully cancelled. A unit already firing from range keeps its
+# spot: separation must not push it out of attack range.
+func _apply_separation(delta: float) -> void:
+    if _valid_target() and _flat_distance(attack_target.global_position) <= attack_range:
+        return
+    var push := Vector3.ZERO
+    for other in get_tree().get_nodes_in_group("unit"):
+        if other == self or not is_instance_valid(other):
+            continue
+        if other.current_health <= 0:
+            continue
+        var offset: Vector3 = global_position - other.global_position
+        offset.y = 0.0
+        var distance := offset.length()
+        if distance >= SEPARATION_RADIUS:
+            continue
+        if distance < 0.01:
+            # Coincident units pick opposed directions from their ids, so the
+            # pair always splits instead of moving as one.
+            offset = Vector3(1, 0, 0) if get_instance_id() < other.get_instance_id() else Vector3(-1, 0, 0)
+            distance = 0.01
+        push += offset.normalized() * ((SEPARATION_RADIUS - distance) * 0.5)
+    if push.length_squared() < 0.000001:
+        return
+    var max_step := speed * delta * SEPARATION_STEP_FRACTION
+    if push.length() > max_step:
+        push = push.normalized() * max_step
+    global_position += Vector3(push.x, 0.0, push.z)
 
 func move_to(target_pos: Vector3, p_attack_move: bool = false) -> void:
-    move_target = target_pos
+    # Invalid destinations (inside the pit, outside the map) are corrected to
+    # the nearest navigable point before the order is stored.
+    move_target = resolve_destination(target_pos)
     has_move_target = true
     attack_move = p_attack_move
+    _request_path(move_target, true)
 
 func take_damage(amount: int) -> void:
     if current_health <= 0:

@@ -16,6 +16,10 @@ signal order_issued(kind: String, point: Vector3)
 
 const GROUP_SLOTS := 9
 const DRAG_THRESHOLD := 8.0
+# A group order spreads its destinations inside this radius so units do not
+# stack on one point.
+const GROUP_SPREAD_RADIUS := 1.5
+const GOLDEN_ANGLE := 2.399963229728653
 const OWN_COLOR := Color("#D9A21B")
 const ENEMY_COLOR := Color("#D9432F")
 
@@ -242,19 +246,49 @@ func _issue_order(screen_pos: Vector2, attack_move: bool) -> void:
 			return
 
 	var moved := 0
-	for unit in selected_units:
-		if not is_instance_valid(unit) or unit.current_health <= 0:
-			continue
-		if target_unit != null:
+	if target_unit != null:
+		for unit in selected_units:
+			if not is_instance_valid(unit) or unit.current_health <= 0:
+				continue
 			unit.attack_target = target_unit
 			unit.move_to(target_unit.global_position, attack_move)
-		else:
-			unit.attack_target = null
-			unit.move_to(point, attack_move)
-		moved += 1
+			moved += 1
+	else:
+		moved = order_move(point, attack_move)
 	var kind := "attack" if target_unit != null else ("attack_move" if attack_move else "move")
 	order_issued.emit(kind, point)
 	print("Order %s to %d unit(s) at %s" % [kind, moved, str(point)])
+
+# Ground move for the current selection. Public so a scripted order does not
+# need a screen ray. Returns how many units received a destination.
+func order_move(point: Vector3, attack_move: bool = false) -> int:
+	var movers: Array = []
+	for unit in selected_units:
+		if is_instance_valid(unit) and unit.current_health > 0:
+			movers.append(unit)
+	if movers.is_empty():
+		return 0
+	var points := spread_destinations(point, movers.size())
+	for i in range(movers.size()):
+		movers[i].attack_target = null
+		movers[i].move_to(points[i], attack_move)
+	return movers.size()
+
+# Distinct destinations around `center`, all within GROUP_SPREAD_RADIUS. The
+# golden angle keeps consecutive slots from lining up, and the radius grows as
+# sqrt(i/n) so the group fills the disc instead of piling on the rim.
+static func spread_destinations(center: Vector3, count: int) -> Array:
+	var points: Array = []
+	if count <= 0:
+		return points
+	if count == 1:
+		points.append(center)
+		return points
+	for i in range(count):
+		var angle := float(i) * GOLDEN_ANGLE
+		var radius := GROUP_SPREAD_RADIUS * sqrt((float(i) + 0.5) / float(count))
+		points.append(center + Vector3(cos(angle) * radius, 0.0, sin(angle) * radius))
+	return points
 
 # --- control groups -------------------------------------------------------
 

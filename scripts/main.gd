@@ -16,6 +16,7 @@ const EnemyAIScript = preload("res://scripts/enemy_ai.gd")
 const SelectionScript = preload("res://scripts/selection.gd")
 const FogScript = preload("res://scripts/fog_of_war.gd")
 const MinimapScript = preload("res://scripts/minimap.gd")
+const NavigationScript = preload("res://scripts/navigation.gd")
 
 const UNIT_SCENES = {
 	"explorer": preload("res://units/explorer.tscn"),
@@ -82,6 +83,7 @@ var selection
 var camera = null
 var fog
 var minimap
+var navigation
 
 var _hud_ore: Label
 var _hud_ore_rate: Label
@@ -131,6 +133,7 @@ func _ready():
 	add_child(build_manager)
 
 	_build_terrain()
+	_setup_navigation()
 
 	player_forge = _create_forge(0, PLAYER_FORGE_POS, "PlayerForge")
 	enemy_forge = _create_forge(1, ENEMY_FORGE_POS, "EnemyForge")
@@ -464,6 +467,15 @@ func _spawn_starting_units() -> void:
 
 	_spawn_unit("tank", 1, Vector3(36, 0, -10), "EnemyTank")
 	_spawn_unit("explorer", 1, Vector3(33, 0, -10), "EnemyExplorer")
+
+# --- navigation -----------------------------------------------------------
+
+# Baked at runtime from script geometry: the pit is a hole and the map edge is
+# the boundary. Units spawned after this pick the region up from the world map.
+func _setup_navigation() -> void:
+	navigation = NavigationScript.new()
+	navigation.name = "Navigation"
+	world.add_child(navigation)
 
 # --- camera / selection ---------------------------------------------------
 

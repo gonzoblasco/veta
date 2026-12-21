@@ -14,6 +14,7 @@ const CameraScript = preload("res://scripts/camera_controller.gd")
 const SelectionScript = preload("res://scripts/selection.gd")
 const FogScript = preload("res://scripts/fog_of_war.gd")
 const MinimapScript = preload("res://scripts/minimap.gd")
+const NavigationScript = preload("res://scripts/navigation.gd")
 const TANK_SCENE = preload("res://units/tank.tscn")
 const EXPLORER_SCENE = preload("res://units/explorer.tscn")
 const MAIN_SCENE = preload("res://scenes/main.tscn")
@@ -39,6 +40,11 @@ func _ready() -> void:
     _test_fog_reveal_states()
     _test_fog_hides_enemies()
     await _test_minimap()
+    await _test_navigation_bake()
+    await _test_unit_paths_around_pit()
+    await _test_separation_same_destination()
+    await _test_group_spread_destinations()
+    await _test_repath_on_new_destination()
     print("=== SUMMARY: %d passed, %d failed ===" % [_passes, _failures])
     get_tree().paused = false
     await get_tree().process_frame
@@ -482,6 +488,198 @@ func _test_minimap() -> void:
     _assert(absf(main.camera.focus.x - 30.0) < 0.6 and absf(main.camera.focus.z) < 0.6, "minimap click moves the camera focus to that world point")
 
     main.queue_free()
+
+# --- navigation / separation ---------------------------------------------
+
+func _test_navigation_bake() -> void:
+    print("-- navigation bake --")
+    var nav = NavigationScript.new()
+    add_child(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    _assert(nav is NavigationRegion3D, "navigation node is a NavigationRegion3D")
+    _assert(nav.baked and nav.polygon_count > 0, "navmesh bakes polygons at runtime")
+    _assert(nav.is_map_ready(), "navigation map synchronizes")
+
+    var inside: Vector3 = nav.clamp_point(Vector3.ZERO)
+    _assert(Vector2(inside.x, inside.z).length() >= NavigationScript.HOLE_RADIUS, "a destination inside the pit clamps outside the hole")
+    var outside: Vector3 = nav.clamp_point(Vector3(400, 0, -400))
+    _assert(absf(outside.x) <= NavigationScript.MAP_HALF and absf(outside.z) <= NavigationScript.MAP_HALF, "an off-map destination clamps inside the map")
+
+    var path: PackedVector3Array = NavigationServer3D.map_get_path(nav.get_navigation_map(), Vector3(-34, 0, 7), Vector3(34, 0, 7), true)
+    _assert(path.size() > 2, "the baked path around the pit has intermediate points")
+    var min_radius := 999.0
+    for p in path:
+        min_radius = minf(min_radius, Vector2(p.x, p.z).length())
+    _assert(min_radius > NavigationScript.PIT_RADIUS, "every baked path point stays outside the pit")
+
+    nav.free()
+    await get_tree().process_frame
+
+func _test_unit_paths_around_pit() -> void:
+    print("-- unit crosses the pit --")
+    var nav = NavigationScript.new()
+    add_child(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    var unit = EXPLORER_SCENE.instantiate()
+    add_child(unit)
+    unit.global_position = Vector3(-34, 0, 7)
+    await get_tree().physics_frame
+
+    unit.move_to(Vector3(34, 0, 7))
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+    _assert(unit.path_updates > 0, "the move order hands the destination to the navigation agent")
+
+    var min_radius := 999.0
+    var steps := 0
+    while steps < 1200 and unit.has_move_target:
+        unit._physics_process(1.0 / 60.0)
+        min_radius = minf(min_radius, Vector2(unit.global_position.x, unit.global_position.z).length())
+        steps += 1
+
+    _assert(steps < 1200, "unit reaches the far side of the pit")
+    _assert(min_radius > NavigationScript.PIT_RADIUS, "unit never enters the pit hole (min radius %.2f m)" % min_radius)
+    _assert(unit.global_position.distance_to(Vector3(34, 0, 7)) < 1.5, "unit ends at the ordered destination")
+
+    if is_instance_valid(unit):
+        unit.free()
+    nav.free()
+    await get_tree().process_frame
+
+func _test_separation_same_destination() -> void:
+    print("-- separation --")
+    var nav = NavigationScript.new()
+    add_child(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    var first = EXPLORER_SCENE.instantiate()
+    var second = EXPLORER_SCENE.instantiate()
+    add_child(first)
+    add_child(second)
+    first.global_position = Vector3(-10, 0, 30)
+    second.global_position = Vector3(-9.4, 0, 30)
+    await get_tree().physics_frame
+
+    var shared := Vector3(5, 0, 30)
+    first.move_to(shared)
+    second.move_to(shared)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    var steps := 0
+    var max_idle_jump := 0.0
+    var settled := false
+    while steps < 1200:
+        steps += 1
+        first._physics_process(1.0 / 60.0)
+        second._physics_process(1.0 / 60.0)
+        if not first.has_move_target and not second.has_move_target:
+            settled = true
+            break
+    _assert(settled, "both units finish the move order")
+
+    # Once both are idle, only separation moves them: it must be a small step,
+    # never a snap.
+    for i in range(40):
+        var before: Vector3 = first.global_position
+        first._physics_process(1.0 / 60.0)
+        second._physics_process(1.0 / 60.0)
+        max_idle_jump = maxf(max_idle_jump, first.global_position.distance_to(before))
+
+    var gap: float = Vector2(first.global_position.x - second.global_position.x, first.global_position.z - second.global_position.z).length()
+    _assert(gap > 1.0, "two units ordered to one point end more than 1 m apart (gap %.2f m)" % gap)
+    _assert(max_idle_jump <= first.speed * (1.0 / 60.0) * first.SEPARATION_STEP_FRACTION + 0.01, "separation pushes smoothly without teleporting")
+
+    if is_instance_valid(first):
+        first.free()
+    if is_instance_valid(second):
+        second.free()
+    nav.free()
+    await get_tree().process_frame
+
+func _test_group_spread_destinations() -> void:
+    print("-- group spread --")
+    var center := Vector3(5, 0, -24)
+    var points: Array = SelectionScript.spread_destinations(center, 6)
+    _assert(points.size() == 6, "six slots are generated for six units")
+    var distinct := {}
+    var max_offset := 0.0
+    for point in points:
+        distinct[Vector2(snappedf(point.x, 0.001), snappedf(point.z, 0.001))] = true
+        max_offset = maxf(max_offset, Vector2(point.x - center.x, point.z - center.z).length())
+    _assert(distinct.size() == 6, "the six destinations are all distinct")
+    _assert(max_offset <= SelectionScript.GROUP_SPREAD_RADIUS + 0.001, "every destination stays inside the 1.5 m radius")
+
+    # End to end: six real units under one order get six distinct targets.
+    var nav = NavigationScript.new()
+    add_child(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+    var selector = SelectionScript.new()
+    add_child(selector)
+    var units: Array = []
+    for i in range(6):
+        var unit = EXPLORER_SCENE.instantiate()
+        add_child(unit)
+        unit.global_position = Vector3(-18 + i * 2.5, 0, -24)
+        units.append(unit)
+    await get_tree().physics_frame
+    selector.select_units(units)
+    var moved: int = selector.order_move(center)
+    _assert(moved == 6, "the group order reaches all six units")
+    var targets := {}
+    for unit in units:
+        targets[Vector2(snappedf(unit.move_target.x, 0.001), snappedf(unit.move_target.z, 0.001))] = true
+    _assert(targets.size() == 6, "six units receive six distinct destinations")
+
+    for unit in units:
+        if is_instance_valid(unit):
+            unit.free()
+    selector.free()
+    nav.free()
+    await get_tree().process_frame
+
+func _test_repath_on_new_destination() -> void:
+    print("-- re-path --")
+    var nav = NavigationScript.new()
+    add_child(nav)
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+
+    var unit = EXPLORER_SCENE.instantiate()
+    add_child(unit)
+    unit.global_position = Vector3(-30, 0, -20)
+    await get_tree().physics_frame
+
+    unit.move_to(Vector3(-30, 0, 20))
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+    var after_order: int = unit.path_updates
+    for i in range(60):
+        unit._physics_process(1.0 / 60.0)
+    _assert(unit.path_updates == after_order, "the path is not recalculated while the destination is unchanged")
+
+    var before: Vector3 = unit.global_position
+    unit.move_to(Vector3(10, 0, 20))
+    _assert(unit.path_updates > after_order, "a new destination requests a new path")
+    await get_tree().physics_frame
+    await get_tree().physics_frame
+    var distance_before: float = unit._flat_distance(Vector3(10, 0, 20))
+    for i in range(60):
+        unit._physics_process(1.0 / 60.0)
+    _assert(unit._flat_distance(Vector3(10, 0, 20)) < distance_before, "the unit follows the recalculated path")
+    _assert(unit.global_position.distance_to(before) > 0.5, "the unit moved after the new order")
+
+    if is_instance_valid(unit):
+        unit.free()
+    nav.free()
+    await get_tree().process_frame
 
 # --- helpers -------------------------------------------------------------
 
