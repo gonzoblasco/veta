@@ -58,6 +58,9 @@ func _ready() -> void:
     _test_extraction_team_network()
     await _test_drill_panel()
     await _test_selection_structures()
+    _test_construction_rules()
+    await _test_construction_world()
+    await _test_selection_card()
     _test_audio_buses()
     _test_audio_streams()
     _test_audio_loop_flags()
@@ -102,11 +105,11 @@ func _test_economy() -> void:
     var vein = OreVeinScript.new()
     vein.reserve = 100
     vein.extraction_rate = 10.0
-    var placed = manager.place_structure(StructureScript.Type.DRILL, Vector3(0, 0, 0), vein)
+    var placed = manager.place_structure(StructureScript.Type.DRILL, Vector3(0, 0, 0), vein, 0, false, true)
     _assert(placed, "drill placement succeeded")
     _assert(economy.ore == 250, "drill cost deducted")
 
-    var placed_relay = manager.place_structure(StructureScript.Type.RELAY, Vector3(5, 0, 0))
+    var placed_relay = manager.place_structure(StructureScript.Type.RELAY, Vector3(5, 0, 0), null, 0, false, true)
     _assert(placed_relay, "relay placement succeeded")
 
     manager.tick(1.0)
@@ -116,19 +119,19 @@ func _test_economy() -> void:
     var vein2 = OreVeinScript.new()
     vein2.reserve = 100
     vein2.extraction_rate = 10.0
-    var placed2 = manager.place_structure(StructureScript.Type.DRILL, Vector3(500, 0, 0), vein2)
+    var placed2 = manager.place_structure(StructureScript.Type.DRILL, Vector3(500, 0, 0), vein2, 0, false, true)
     _assert(placed2, "second drill placement succeeded")
     manager.tick(1.0)
     _assert(economy.ore == 225, "ore after out-of-network drill tick")
     _assert(economy.energy == 185, "energy after out-of-network drill tick")
 
-    var placed_refinery = manager.place_structure(StructureScript.Type.REFINERY, Vector3(2, 0, 0))
+    var placed_refinery = manager.place_structure(StructureScript.Type.REFINERY, Vector3(2, 0, 0), null, 0, false, true)
     _assert(placed_refinery, "refinery placement succeeded")
     manager.tick(1.0)
     _assert(economy.ore == 165, "ore after refinery boost tick")
     _assert(economy.energy == 173, "energy after refinery boost tick")
 
-    var placed_solar = manager.place_structure(StructureScript.Type.SOLAR, Vector3(0, 0, 5))
+    var placed_solar = manager.place_structure(StructureScript.Type.SOLAR, Vector3(0, 0, 5), null, 0, false, true)
     _assert(placed_solar, "solar placement succeeded")
     manager.tick(1.0)
     _assert(economy.ore == 165, "ore after solar tick")
@@ -137,7 +140,7 @@ func _test_economy() -> void:
     var small_vein = OreVeinScript.new()
     small_vein.reserve = 5
     small_vein.extraction_rate = 10.0
-    var placed_small = manager.place_structure(StructureScript.Type.DRILL, Vector3(0, 0, 0), small_vein)
+    var placed_small = manager.place_structure(StructureScript.Type.DRILL, Vector3(0, 0, 0), small_vein, 0, false, true)
     _assert(placed_small, "small vein drill placement succeeded")
     manager.tick(1.0)
     _assert(small_vein.is_depleted(), "small vein depleted after extraction")
@@ -636,6 +639,231 @@ func _test_selection_structures() -> void:
 func _audio() -> Node:
     return get_node_or_null("/root/AudioManager")
 
+# --- E9 construction and selection card ----------------------------------
+
+func _test_construction_rules() -> void:
+    print("-- e9 construction rules --")
+    var D = StructureScript.DATA
+    _assert(D[StructureScript.Type.DRILL]["build_time"] == 8.0 and D[StructureScript.Type.RELAY]["build_time"] == 5.0 \
+        and D[StructureScript.Type.REFINERY]["build_time"] == 10.0 and D[StructureScript.Type.SOLAR]["build_time"] == 6.0,
+        "build times are drill 8 s, relay 5 s, refinery 10 s, solar 6 s")
+    _assert(not D[StructureScript.Type.FORGE].has("build_time"), "the forge has no build time")
+
+    var economy = EconomyScript.new()
+    var manager = BuildManagerScript.new()
+    manager.economy = economy
+    var vein = OreVeinScript.new()
+    vein.reserve = 1000
+    vein.extraction_rate = 10.0
+    var completed: Array = []
+    manager.structure_completed.connect(func(s, t) -> void: completed.append([s, t]))
+
+    # Paid placement starts a building site; the cost is paid up front.
+    manager.place_structure(StructureScript.Type.DRILL, Vector3(0, 0, 0), vein)
+    var drill = manager.structures[0]
+    _assert(drill.under_construction and drill.build_fraction() == 0.0, "a paid placement starts at 0% under construction")
+    _assert(economy.ore == 250, "the cost is paid when the work starts")
+    _assert(completed.is_empty(), "no completion is announced at placement")
+
+    # Relay site: an own relay in range does not give network while it is a site.
+    manager.place_structure(StructureScript.Type.RELAY, Vector3(5, 0, 0))
+    var relay = manager.structures[1]
+    manager.place_structure(StructureScript.Type.REFINERY, Vector3(2, 0, 3))
+    var refinery = manager.structures[2]
+    manager.place_structure(StructureScript.Type.SOLAR, Vector3(0, 0, 5))
+    var solar = manager.structures[3]
+    var ore_before: int = economy.ore
+    var energy_before: int = economy.energy
+    manager.tick(4.0)
+    _assert(drill.under_construction and absf(drill.build_fraction() - 0.5) < 0.001, "4 s into an 8 s drill is 50%")
+    _assert(economy.ore == ore_before, "a drill under construction extracts nothing")
+    _assert(economy.energy == energy_before, "sites under construction draw and give no energy")
+    _assert(drill.net_extraction_rate(economy, manager.structures) == 0.0, "the site's net extraction rate is 0")
+    _assert(not relay.provides_network() and not solar.provides_network(), "relay and solar give no network while building")
+    _assert(StructureScript.compute_extraction_multiplier(drill, manager.structures) == 0.5, "no network and no refinery bonus while the neighbours are sites")
+    _assert(relay.under_construction and refinery.under_construction, "relay (5 s) and refinery (10 s) are still sites at 4 s")
+
+    manager.tick(1.0)
+    _assert(not relay.under_construction and relay.provides_network(), "the relay completes at 5 s and gives network")
+    _assert(drill.under_construction, "the drill is still a site at 5 s")
+    manager.tick(1.0)
+    _assert(not solar.under_construction, "the solar completes at 6 s")
+    manager.tick(2.0)
+    _assert(not drill.under_construction, "the drill completes at 8 s")
+    var announced := 0
+    for entry in completed:
+        if entry[0] == drill:
+            announced += 1
+    _assert(announced == 1, "the drill announces its completion exactly once")
+    manager.tick(1.0)
+    announced = 0
+    for entry in completed:
+        if entry[0] == drill:
+            announced += 1
+    _assert(announced == 1, "completion is not announced again on later ticks")
+
+    # After completion it works: the refinery is still a site, so network only (x1.0).
+    ore_before = economy.ore
+    manager.tick(1.0)
+    _assert(economy.ore == ore_before + 10, "the finished drill extracts 10/s in network, no refinery bonus yet")
+    manager.tick(1.0)
+    _assert(not refinery.under_construction, "the refinery completes at 10 s")
+    _assert(StructureScript.compute_extraction_multiplier(drill, manager.structures) == 1.5, "a finished refinery adds its x1.5 bonus")
+
+    # Born built: free placement and instant build skip the obra (start map, enemy base).
+    manager.place_structure(StructureScript.Type.DRILL, Vector3(40, 0, 40), vein, 1, true)
+    _assert(not manager.structures[manager.structures.size() - 1].under_construction, "a free placement is born built")
+    var forge = ForgeScript.new(0)
+    _assert(not forge.get("under_construction") == true, "the forge is never a building site")
+
+    for s in manager.structures:
+        if is_instance_valid(s):
+            s.free()
+    forge.free()
+    manager.free()
+    economy.free()
+    vein.free()
+
+func _test_construction_world() -> void:
+    print("-- e9 construction in the world --")
+    var main = MAIN_SCENE.instantiate()
+    add_child(main)
+    await get_tree().process_frame
+    for s in main.build_manager.structures:
+        _assert(not s.get("under_construction") == true, "start structure %s is born built" % String(s.name))
+    var enemy_count := 0
+    for s in main.build_manager.structures:
+        if s.team == 1:
+            enemy_count += 1
+    _assert(enemy_count >= 3, "the enemy base (forge, drill, relay) exists and is operational")
+
+    var check: Dictionary = main.build_manager.place_structure_checked(StructureScript.Type.DRILL, Vector3(-30, 0, 24), 0)
+    _assert(check["ok"], "a second drill is placed on a free vein")
+    var site = check.get("structure")
+    if site == null:
+        main.queue_free()
+        return
+    _assert(site.get_node_or_null("BuildBarFill") != null and site.get_node_or_null("BuildBarBack") != null, "a building site shows a progress bar")
+    var body: MeshInstance3D = site.get_node("Pad")
+    _assert(body.material_override.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and body.material_override.albedo_color.a < 1.0, "the site body is translucent")
+
+    # HUD alert: percent from the real progress, rounded.
+    site.build_progress = site.build_time * 0.62
+    main._refresh_hud()
+    _assert(main._hud_alert.text == "EN OBRA · POZO 62%", "the HUD alert reads EN OBRA · POZO 62%")
+    _assert(main.construction_alert_text() == "EN OBRA · POZO 62%", "the alert text helper agrees")
+
+    # Real frames advance the obra with game time.
+    var before: float = site.build_progress
+    for i in range(5):
+        await get_tree().process_frame
+    _assert(site.build_progress > before, "progress advances with game time in real frames")
+
+    # Pause freezes it.
+    main.pause_game()
+    var frozen: float = site.build_progress
+    for i in range(5):
+        await get_tree().process_frame
+    _assert(site.build_progress == frozen, "progress stops while paused")
+    main.resume_game()
+
+    # Completion: alert, audio hit, bar and translucency gone.
+    var audio = main.audio
+    if audio != null:
+        audio.last_sfx = ""
+    main.build_manager.tick(site.build_time)
+    _assert(not site.under_construction, "the site completes")
+    _assert(main._alert_text == "CONSTRUCCIÓN COMPLETA" and main._alert_timer > 0.0, "completion raises CONSTRUCCIÓN COMPLETA")
+    main._refresh_hud()
+    _assert(main._hud_alert.text == "CONSTRUCCIÓN COMPLETA", "the HUD shows CONSTRUCCIÓN COMPLETA")
+    if audio != null:
+        _assert(audio.last_sfx == "build_complete", "completion plays the build hit")
+    await get_tree().process_frame
+    _assert(site.get_node_or_null("BuildBarFill") == null, "the progress bar is gone once built")
+    _assert(body.material_override.albedo_color.a == 1.0 and body.material_override.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED, "the finished structure is opaque")
+    main._alert_timer = 0.0
+    main._refresh_hud()
+    _assert("EN OBRA" not in main._hud_alert.text, "no EN OBRA alert once nothing is under construction")
+    main.queue_free()
+    await get_tree().process_frame
+
+func _test_selection_card() -> void:
+    print("-- e9 selection card --")
+    var main = MAIN_SCENE.instantiate()
+    add_child(main)
+    await get_tree().process_frame
+    var card = main.selection_card
+    var tank = main.get_node_or_null("World/PlayerTank")
+    var explorer = main.get_node_or_null("World/PlayerExplorer")
+    var drill = _player_drill(main)
+    _assert(card != null and tank != null and explorer != null and drill != null, "the world has the card, units and a drill")
+    if card == null or tank == null or explorer == null or drill == null:
+        main.queue_free()
+        return
+
+    _assert(not card.visible, "the card is hidden with nothing selected")
+
+    # One unit: fields read from the live node.
+    main.selection.select_units([tank])
+    _assert(card.visible and card.title_label.text == "TANQUE", "one unit shows its type")
+    _assert(card.health_label.text == "%d/%d" % [tank.current_health, tank.max_health], "one unit shows health a/b")
+    _assert(card.stats_label.text == "DAÑO %d  ·  ALCANCE %.1f m" % [tank.damage, tank.attack_range], "one unit shows damage and range from the node")
+    _assert(card.state_label.text == "quieta", "an idle unit reads quieta")
+    tank.has_move_target = true
+    card.refresh_now()
+    _assert(card.state_label.text == "en movimiento", "a unit with a move order reads en movimiento")
+    tank.attack_target = main.get_node_or_null("World/EnemyTank")
+    card.refresh_now()
+    _assert(card.state_label.text == "atacando", "a unit with a target reads atacando")
+    tank.attack_target = null
+    tank.has_move_target = false
+    tank.current_health = 50
+    card.refresh_now()
+    _assert(card.health_label.text == "50/200", "the card follows damage taken")
+    _assert(absf(card._bar_fill.size.x - card.BAR_SIZE.x * 0.25) < 0.01, "the health bar fill is 25% at 50/200")
+    tank.current_health = tank.max_health
+
+    # Several units: count per type and aggregate health.
+    var tank2 = main._spawn_unit("tank", 0, Vector3(-25, 0, 7), "ExtraTank")
+    await get_tree().process_frame
+    main.selection.select_units([tank, tank2, explorer])
+    _assert(card.title_label.text == "3 UNIDADES", "a group shows its size")
+    _assert(card.stats_label.text == "2 TANQUE  ·  1 EXPLORADOR", "a group shows the count per type")
+    _assert(card.health_label.text == "%d/%d" % [tank.current_health + tank2.current_health + explorer.current_health, tank.max_health + tank2.max_health + explorer.max_health], "a group shows the aggregate health")
+
+    # Structure: status from the real state.
+    main.selection.select_structure(drill)
+    _assert(card.visible and card.title_label.text == "POZO", "a structure shows its type")
+    _assert(card.stats_label.text == "operativa", "a finished drill in network is operativa")
+    main.economy.energy = 0
+    card.refresh_now()
+    _assert(card.stats_label.text == "sin energía", "without energy the drill reads sin energía")
+    main.economy.energy = 200
+    var old_pos: Vector3 = drill.placement
+    drill.placement = Vector3(0, 0, 45)
+    card.refresh_now()
+    _assert(card.stats_label.text == "fuera de red", "a drill beyond every provider reads fuera de red")
+    drill.placement = old_pos
+    var site: Dictionary = main.build_manager.place_structure_checked(StructureScript.Type.SOLAR, Vector3(12, 0, 12), 0)
+    main.selection.select_structure(site["structure"])
+    _assert(card.title_label.text == "SOLAR" and card.stats_label.text == "en obra 0%", "a building site reads en obra 0%")
+    site["structure"].build_progress = 3.0
+    card.refresh_now()
+    _assert(card.stats_label.text == "en obra 50%" and card.health_label.text == "50%", "a site at 3 s of 6 reads en obra 50%")
+    main.build_manager.tick(10.0)
+    card.refresh_now()
+    _assert(card.stats_label.text == "operativa", "a finished site reads operativa")
+
+    # Hidden in pause and with the HUD.
+    main.pause_game()
+    _assert(not card.is_visible_in_tree(), "pause hides the card")
+    main.resume_game()
+    _assert(card.is_visible_in_tree(), "resume brings the card back")
+    main.selection.select_units([])
+    _assert(not card.visible, "deselecting hides the card")
+    main.queue_free()
+    await get_tree().process_frame
+
 func _test_audio_buses() -> void:
     print("-- audio buses --")
     var audio = _audio()
@@ -777,6 +1005,9 @@ func _test_audio_game_hooks() -> void:
     audio.last_sfx = ""
     var built: Dictionary = main.build_manager.place_structure_checked(StructureScript.Type.SOLAR, Vector3(12, 0, 12), 0)
     _assert(built["ok"], "test solar is placed on open ground")
+    # E9: the hit moved from "placed" to "completed". Placing starts the obra.
+    _assert(audio.last_sfx != "build_complete", "placing a structure does not play the completion hit yet")
+    main.build_manager.tick(StructureScript.DATA[StructureScript.Type.SOLAR]["build_time"] + 0.1)
     _assert(audio.last_sfx == "build_complete", "a finished build plays the completion hit")
 
     main._sync_drill_audio()

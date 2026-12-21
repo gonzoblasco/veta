@@ -47,7 +47,8 @@ E8 adds a drill panel and a measured bench.
 - Runtime-synthesized audio on Master/Music/SFX buses: nine effects, a 16 s
   industrial ambient loop at 75 BPM, `M` mute and `+`/`-` in 10% steps. No
   external samples or audio files.
-- 256 headless tests.
+- 343 headless tests (E9 adds unit separation, a selection card and visible
+  construction with build times).
 
 Not in this slice: the campaign, save games, graphics options, key remapping,
 localization, positional audio, voices, dynamic music layers, constructor repair,
@@ -97,7 +98,7 @@ Do not add `--quit-after`: it cuts the run a few frames in, before the async
 cases, and an incomplete run is not green. The runner exits with code 2 if it
 ends before `=== SUMMARY`.
 
-Expected tail: `=== SUMMARY: 256 passed, 0 failed ===`. Under a sandbox that
+Expected tail: `=== SUMMARY: 343 passed, 0 failed ===`. Under a sandbox that
 cannot write `user://`, the two settings cases fail because they cannot write
 `settings.cfg`.
 

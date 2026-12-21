@@ -5,6 +5,17 @@ class_name Structure
 enum Type { DRILL, RELAY, REFINERY, SOLAR, FORGE }
 
 signal built
+# Emitted once, when the construction timer reaches build_time (E9).
+signal construction_completed(structure)
+
+# Player-facing names, shared by the build bar, the alerts and the selection card.
+const LABELS := {
+    Type.DRILL: "POZO",
+    Type.RELAY: "REPETIDORA",
+    Type.REFINERY: "REFINERIA",
+    Type.SOLAR: "SOLAR",
+    Type.FORGE: "FORJA",
+}
 
 # Static data per structure type
 const DATA = {
@@ -13,14 +24,16 @@ const DATA = {
         "energy_cost": 0,
         "power_draw": -5.0, # consumes 5 energy per second
         "network_radius": 0.0,
-        "extraction_rate": 10.0
+        "extraction_rate": 10.0,
+        "build_time": 8.0
     },
     Type.RELAY: {
         "ore_cost": 0,
         "energy_cost": 0,
         "power_draw": 0.0,
         "network_radius": 30.0,
-        "extraction_rate": 0.0
+        "extraction_rate": 0.0,
+        "build_time": 5.0
     },
     Type.REFINERY: {
         "ore_cost": 80,
@@ -28,7 +41,8 @@ const DATA = {
         "power_draw": -2.0, # consumes 2 energy per second
         "network_radius": 20.0,
         "extraction_rate": 0.0,
-        "extraction_bonus": 1.5
+        "extraction_bonus": 1.5,
+        "build_time": 10.0
     },
     Type.SOLAR: {
         "ore_cost": 20,
@@ -36,7 +50,8 @@ const DATA = {
         "power_draw": 15.0, # generates 15 energy per second
         "network_radius": 25.0,
         "extraction_rate": 0.0,
-        "extraction_bonus": 1.0
+        "extraction_bonus": 1.0,
+        "build_time": 6.0
     },
     Type.FORGE: {
         "ore_cost": 0,
@@ -56,6 +71,17 @@ var network_radius: float = 0.0
 var extraction_bonus: float = 1.0
 var linked_vein = null
 var placement: Vector3 = Vector3.ZERO
+
+# E9 construction. A structure is born built; BuildManager calls
+# begin_construction() for a paid placement. While `under_construction` it does
+# not extract, give network or energy, and is drawn translucent with a progress
+# bar. build_time and build_progress are in game seconds (the tick delta).
+var build_time: float = 0.0
+var build_progress: float = 0.0
+var under_construction: bool = false
+const BUILD_ALPHA := 0.5
+const BUILD_BAR_WIDTH := 4.0
+var _bar_fill: MeshInstance3D = null
 
 # Additional fields for health and team (used by FORGE)
 var max_health: int = 100
@@ -77,12 +103,16 @@ func _init(p_type: int = Type.DRILL, p_vein = null):
     extraction_bonus = d.get("extraction_bonus", 1.0)
     max_health = d.get("max_health", 100)
     health = max_health
+    build_time = d.get("build_time", 0.0)
     linked_vein = p_vein
 
 func _ready() -> void:
     add_to_group("structure")
     _build_visual()
     _build_pick()
+    if under_construction:
+        _build_progress_bar()
+        _apply_construction_look()
 
 # Clickable footprint for selection. It sits on the cursor layer (1) like units,
 # because fog_of_war.gd writes the layer of every structure pick (1 when visible,
@@ -103,7 +133,37 @@ func _build_pick() -> void:
     pick.add_child(shape)
     add_child(pick)
 
+# --- construction (E9) ---------------------------------------------------
+
+func begin_construction() -> void:
+    if build_time <= 0.0:
+        return
+    under_construction = true
+    build_progress = 0.0
+    if is_inside_tree():
+        _build_progress_bar()
+        _apply_construction_look()
+
+func is_built() -> bool:
+    return not under_construction
+
+# 0..1; a born-built structure reads 1.
+func build_fraction() -> float:
+    if not under_construction or build_time <= 0.0:
+        return 1.0
+    return clampf(build_progress / build_time, 0.0, 1.0)
+
+func _advance_construction(delta: float) -> void:
+    build_progress = minf(build_progress + delta, build_time)
+    _update_progress_bar()
+    if build_progress >= build_time:
+        under_construction = false
+        _clear_construction_look()
+        construction_completed.emit(self)
+
 func provides_network() -> bool:
+    if under_construction:
+        return false
     return type == Type.RELAY or type == Type.SOLAR or type == Type.FORGE
 
 func is_drill() -> bool:
@@ -122,23 +182,29 @@ func extraction_rate() -> float:
     var d = DATA.get(type, {})
     return d.get("extraction_rate", 0.0)
 
-static func compute_extraction_multiplier(drill: Structure, structures: Array) -> float:
-    var mult = 0.5 # default out-of-network
-    # Only structures of the drill's own team give network and refinery boost.
-    # The enemy base shares this list, so without the team check an enemy
-    # repeater or refinery in radius would change a player drill, and the reverse.
-    # Check network connectivity
+# True when a provider of the same team (repeater, solar, forge) is in radius.
+# Only own-team structures count: the enemy base shares this list, so without the
+# team check an enemy repeater in radius would change a player drill, and the
+# reverse. provides_network() is false while a provider is under construction.
+static func is_in_network(drill, structures: Array) -> bool:
     for s in structures:
         if s == drill or s.team != drill.team:
             continue
         if s.has_method("provides_network") and s.provides_network():
             var dist = drill.placement.distance_to(s.placement)
             if dist <= s.network_radius:
-                mult = 1.0
-                break
+                return true
+    return false
+
+static func compute_extraction_multiplier(drill: Structure, structures: Array) -> float:
+    var mult = 0.5 # default out-of-network
+    if is_in_network(drill, structures):
+        mult = 1.0
     # Check refinery boost
     for s in structures:
         if s.team != drill.team:
+            continue
+        if s.get("under_construction") == true:
             continue
         if s.has_method("is_refinery") and s.is_refinery():
             var dist = drill.placement.distance_to(s.placement)
@@ -152,6 +218,8 @@ static func compute_extraction_multiplier(drill: Structure, structures: Array) -
 # never show a rate the economy does not apply. 0 when the vein is empty or the
 # drill has no energy to run.
 func net_extraction_rate(economy, structures: Array) -> float:
+    if under_construction:
+        return 0.0
     if not is_drill() or linked_vein == null or linked_vein.reserve <= 0:
         return 0.0
     if economy.energy <= 0 and power_draw < 0.0:
@@ -159,6 +227,9 @@ func net_extraction_rate(economy, structures: Array) -> float:
     return linked_vein.extraction_rate * compute_extraction_multiplier(self, structures)
 
 func process_tick(delta: float, economy, structures: Array) -> void:
+    if under_construction:
+        _advance_construction(delta)
+        return
     match type:
         Type.DRILL:
             _tick_drill(delta, economy, structures)
@@ -298,3 +369,63 @@ func _add_cylinder(node_name: String, radius: float, height: float, pos: Vector3
     part.rotation_degrees = rot_deg
     add_child(part)
     return part
+
+# --- construction visual (E9) --------------------------------------------
+
+# Translucent body while building: every mesh part gets an alpha material. Parts
+# own their material (see _make_material), so nothing is shared with other nodes.
+func _apply_construction_look() -> void:
+    for child in get_children():
+        if child is MeshInstance3D and child != _bar_fill and child.name != "BuildBarBack" and child.material_override is StandardMaterial3D:
+            var mat: StandardMaterial3D = child.material_override
+            mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+            mat.albedo_color.a = BUILD_ALPHA
+
+func _clear_construction_look() -> void:
+    for child in get_children():
+        if child is MeshInstance3D and child.name != "BuildBarBack" and child != _bar_fill and child.material_override is StandardMaterial3D:
+            var mat: StandardMaterial3D = child.material_override
+            mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+            mat.albedo_color.a = 1.0
+    for node_name in ["BuildBarBack", "BuildBarFill"]:
+        var bar := get_node_or_null(node_name)
+        if bar != null:
+            bar.queue_free()
+    _bar_fill = null
+
+# Billboard bar above the structure: a dark back quad and an amber fill whose
+# width follows the progress. Billboard keeps it facing the yawed RTS camera.
+func _build_progress_bar() -> void:
+    if _bar_fill != null:
+        return
+    var back := _make_bar_quad("BuildBarBack", Vector2(BUILD_BAR_WIDTH + 0.16, 0.56), Color("#26241F"), 0)
+    back.position = Vector3(0, 6.8, 0)
+    _bar_fill = _make_bar_quad("BuildBarFill", Vector2(0.01, 0.4), Color("#D9A21B"), 1)
+    _bar_fill.position = Vector3(0, 6.8, 0)
+    _update_progress_bar()
+
+func _make_bar_quad(node_name: String, quad_size: Vector2, color: Color, priority: int) -> MeshInstance3D:
+    var part := MeshInstance3D.new()
+    part.name = node_name
+    var quad := QuadMesh.new()
+    quad.size = quad_size
+    part.mesh = quad
+    var mat := StandardMaterial3D.new()
+    mat.albedo_color = color
+    mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+    mat.no_depth_test = true
+    mat.render_priority = priority
+    part.material_override = mat
+    part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(part)
+    return part
+
+func _update_progress_bar() -> void:
+    if _bar_fill == null or not is_instance_valid(_bar_fill):
+        return
+    var quad: QuadMesh = _bar_fill.mesh
+    var width := maxf(BUILD_BAR_WIDTH * build_fraction(), 0.01)
+    quad.size = Vector2(width, 0.4)
+    # Anchored at the left end of the back quad.
+    quad.center_offset = Vector3(-(BUILD_BAR_WIDTH - width) * 0.5, 0, 0)

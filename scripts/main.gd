@@ -25,6 +25,7 @@ const NavigationScript = preload("res://scripts/navigation.gd")
 const UIKit = preload("res://scripts/ui_kit.gd")
 const PauseMenuScript = preload("res://scripts/pause_menu.gd")
 const DrillPanelScript = preload("res://scripts/drill_panel.gd")
+const SelectionCardScript = preload("res://scripts/selection_card.gd")
 
 const UNIT_SCENES = {
 	"explorer": preload("res://units/explorer.tscn"),
@@ -67,12 +68,8 @@ const COLOR_CERAMIC := Color("#E9E3D6")
 const COLOR_DANGER := Color("#D9432F")
 const PANEL_BG := Color(0.149, 0.141, 0.122, 0.92)
 
-const BUILD_LABELS := {
-	StructureScript.Type.DRILL: "POZO",
-	StructureScript.Type.RELAY: "REPETIDORA",
-	StructureScript.Type.REFINERY: "REFINERIA",
-	StructureScript.Type.SOLAR: "SOLAR",
-}
+const BUILD_LABELS := StructureScript.LABELS
+const CONSTRUCTION_DONE_TEXT := "CONSTRUCCIÓN COMPLETA"
 const BUILD_ORDER := [
 	StructureScript.Type.DRILL,
 	StructureScript.Type.RELAY,
@@ -93,6 +90,8 @@ var fog
 var minimap
 # E8: panel for a selected own drill (reserve, rate, depletion). Public for tests.
 var drill_panel = null
+# E9: selection card (unit, group or structure). Public for tests.
+var selection_card = null
 var navigation
 # Autoload from project.godot; null when the manager is missing, so the slice
 # still boots and runs silent.
@@ -114,7 +113,6 @@ var _hud_energy: Label
 var _hud_energy_rate: Label
 var _hud_alert: Label
 var _hud_wave: Label
-var _hud_selection: Label
 var _hud_hint: Label
 var _hud_audio: Label
 var _hint_panel: Panel
@@ -757,7 +755,7 @@ func _setup_audio() -> void:
 		return
 	audio.clear_duck()
 	audio.play_music()
-	build_manager.structure_built.connect(_on_structure_built)
+	build_manager.structure_completed.connect(_on_structure_completed)
 	if selection != null and is_instance_valid(selection):
 		selection.selection_changed.connect(_on_selection_changed)
 	if enemy_ai != null and is_instance_valid(enemy_ai) and enemy_ai.has_signal("wave_spawned"):
@@ -807,11 +805,16 @@ func _on_unit_died_audio(_unit) -> void:
 		return
 	audio.play_sfx("unit_death")
 
-func _on_structure_built(_structure, p_team: int) -> void:
+# E9: the completion hit and the alert fire when a structure becomes operational,
+# not when it is placed. A structure born built (start map, tests) announces
+# itself too, through the same signal.
+func _on_structure_completed(structure, p_team: int) -> void:
 	if p_team != 0:
 		return
 	if audio != null:
 		audio.play_sfx("build_complete")
+	if structure != null and is_instance_valid(structure) and structure.get("build_time") != null and structure.build_time > 0.0 and structure.build_progress >= structure.build_time and not _game_over:
+		_set_alert(CONSTRUCTION_DONE_TEXT, 3.0, false)
 	_sync_drill_audio()
 
 func _on_selection_changed() -> void:
@@ -830,7 +833,7 @@ func _sync_drill_audio() -> void:
 	for s in build_manager.structures:
 		if s == null or not is_instance_valid(s) or s.team != 0:
 			continue
-		if not s.has_method("is_drill") or not s.is_drill():
+		if not s.has_method("is_drill") or not s.is_drill() or s.under_construction:
 			continue
 		if s.linked_vein != null and is_instance_valid(s.linked_vein) and s.linked_vein.reserve > 0:
 			active = true
@@ -923,29 +926,26 @@ func _build_hud() -> void:
 	_hud_wave.offset_bottom = 56.0
 	_hud_wave.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
-	var selection_panel := _make_panel(root, "SelectionPanel")
-	selection_panel.anchor_top = 1.0
-	selection_panel.anchor_bottom = 1.0
-	selection_panel.offset_left = 16.0
-	selection_panel.offset_right = 576.0
-	selection_panel.offset_top = -128.0
-	selection_panel.offset_bottom = -88.0
-
-	_hud_selection = _make_hud_label(root, Vector2(0, 0), 16, COLOR_LIMESTONE)
-	_hud_selection.anchor_top = 1.0
-	_hud_selection.anchor_bottom = 1.0
-	_hud_selection.offset_left = 30.0
-	_hud_selection.offset_right = 566.0
-	_hud_selection.offset_top = -120.0
-	_hud_selection.offset_bottom = -94.0
+	# E9: the selection card replaces the old one-line text. Same bottom-left
+	# slot, just above the build bar; the hint line sits above it.
+	selection_card = SelectionCardScript.new()
+	selection_card.name = "SelectionCard"
+	selection_card.anchor_top = 1.0
+	selection_card.anchor_bottom = 1.0
+	selection_card.offset_left = 16.0
+	selection_card.offset_top = -94.0 - SelectionCardScript.PANEL_SIZE.y
+	selection_card.offset_right = 16.0 + SelectionCardScript.PANEL_SIZE.x
+	selection_card.offset_bottom = -94.0
+	selection_card.bind(selection, build_manager, economy)
+	root.add_child(selection_card)
 
 	_hint_panel = _make_panel(root, "HintPanel")
 	_hint_panel.anchor_top = 1.0
 	_hint_panel.anchor_bottom = 1.0
 	_hint_panel.offset_left = 16.0
 	_hint_panel.offset_right = 676.0
-	_hint_panel.offset_top = -166.0
-	_hint_panel.offset_bottom = -134.0
+	_hint_panel.offset_top = -214.0
+	_hint_panel.offset_bottom = -182.0
 	_hint_panel.visible = false
 
 	_hud_hint = _make_hud_label(root, Vector2(0, 0), 14, COLOR_HELIX)
@@ -953,8 +953,8 @@ func _build_hud() -> void:
 	_hud_hint.anchor_bottom = 1.0
 	_hud_hint.offset_left = 30.0
 	_hud_hint.offset_right = 666.0
-	_hud_hint.offset_top = -161.0
-	_hud_hint.offset_bottom = -138.0
+	_hud_hint.offset_top = -209.0
+	_hud_hint.offset_bottom = -186.0
 
 	var build_bar := _make_panel(root, "BuildBar")
 	build_bar.anchor_left = 0.0
@@ -1057,6 +1057,8 @@ func _compute_rates() -> Dictionary:
 			if rate > 0.0:
 				energy_rate += s.power_draw
 			continue
+		if s.get("under_construction") == true:
+			continue
 		energy_rate += s.power_draw
 	return {"ore": ore_rate, "energy": energy_rate}
 
@@ -1080,14 +1082,22 @@ func _refresh_hud() -> void:
 			_hud_wave.text = ""
 
 	if _hud_alert != null:
+		var site_text := construction_alert_text()
+		var informative := false
 		if _alert_timer > 0.0:
 			_hud_alert.text = _alert_text
+			informative = _alert_text == CONSTRUCTION_DONE_TEXT
 		elif economy.energy <= 0:
 			_hud_alert.text = "SIN ENERGIA: LOS POZOS SE DETUVIERON"
+		elif site_text != "":
+			_hud_alert.text = site_text
+			informative = true
 		elif economy.ore < 50:
 			_hud_alert.text = "MENA BAJA: REVISA LOS POZOS"
 		else:
 			_hud_alert.text = ""
+		# A building site is information, not danger: amber instead of red.
+		_hud_alert.add_theme_color_override("font_color", COLOR_HELIX if informative else COLOR_DANGER)
 
 	if _hud_audio != null:
 		if audio != null:
@@ -1095,22 +1105,8 @@ func _refresh_hud() -> void:
 		else:
 			_hud_audio.text = ""
 
-	var count := 0
-	var health := 0
-	var max_health := 0
-	if selection != null and is_instance_valid(selection):
-		for unit in selection.selected_units:
-			if is_instance_valid(unit) and unit.current_health > 0:
-				count += 1
-				health += unit.current_health
-				max_health += unit.max_health
-	if selection != null and is_instance_valid(selection) and selection.selected_structure != null and is_instance_valid(selection.selected_structure):
-		var kind: String = BUILD_LABELS.get(selection.selected_structure.type, "ESTRUCTURA")
-		_hud_selection.text = "SELECCION  ·  %s" % kind
-	elif count == 0:
-		_hud_selection.text = "SELECCION  ·  —"
-	else:
-		_hud_selection.text = "SELECCION  ·  %d UNIDADES  ·  HP %d/%d" % [count, health, max_health]
+	if selection_card != null:
+		selection_card.refresh_now()
 	_sync_drill_panel()
 
 	for p_type in _build_buttons.keys():
@@ -1121,6 +1117,20 @@ func _refresh_hud() -> void:
 		var prefix := "> " if active else ""
 		button.text = "%s%s   %d" % [prefix, BUILD_LABELS[p_type], int(data.get("ore_cost", 0))]
 		button.modulate = Color(1, 1, 1, 1) if affordable or active else Color(0.62, 0.56, 0.5, 1)
+
+# "EN OBRA · POZO 62%" for the oldest own site; "+N" when more are running.
+func construction_alert_text() -> String:
+	var sites: Array = []
+	for s in build_manager.structures:
+		if s != null and is_instance_valid(s) and s.team == 0 and s.get("under_construction") == true:
+			sites.append(s)
+	if sites.is_empty():
+		return ""
+	var first = sites[0]
+	var text := "EN OBRA · %s %d%%" % [BUILD_LABELS.get(first.type, "ESTRUCTURA"), int(round(first.build_fraction() * 100.0))]
+	if sites.size() > 1:
+		text += "  (+%d)" % (sites.size() - 1)
+	return text
 
 func _sync_drill_panel() -> void:
 	if drill_panel == null:
@@ -1138,13 +1148,13 @@ func _show_hint(message: String, seconds: float) -> void:
 	if _hint_panel != null:
 		_hint_panel.visible = message != ""
 
-func _set_alert(message: String, seconds: float) -> void:
+func _set_alert(message: String, seconds: float, duck: bool = true) -> void:
 	_alert_text = message
 	_alert_timer = seconds
 	if _hud_alert != null:
 		_hud_alert.text = message
 	# An alert is exactly the moment the ambient bed must step back.
-	if audio != null:
+	if duck and audio != null:
 		audio.duck_seconds(seconds)
 
 func _on_vein_depleted() -> void:

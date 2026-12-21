@@ -14,6 +14,9 @@ var economy = null
 # Emitted after a structure is placed and registered. The audio and HUD layers
 # listen to this instead of polling the list.
 signal structure_built(structure, p_team)
+# E9: emitted when a structure becomes operational, either at placement (born
+# built) or when its construction timer ends. Audio and the HUD alert use this.
+signal structure_completed(structure, p_team)
 # Enemy structures tick against their own pool when this is set; otherwise
 # they share `economy` (the headless unit tests rely on the shared case).
 var enemy_economy = null
@@ -21,7 +24,10 @@ var structures: Array = []
 # Optional Node3D parent so placed structures are visible in the 3D world.
 var world: Node3D = null
 
-func place_structure(p_type: int, position: Vector3, vein = null, p_team: int = 0, free_placement: bool = false) -> bool:
+# E9: a paid placement starts a construction (Structure.DATA build_time). A
+# free_placement (map start infrastructure, enemy base) or instant_build is born
+# built; instant_build keeps the cost, for tests and scripted setups.
+func place_structure(p_type: int, position: Vector3, vein = null, p_team: int = 0, free_placement: bool = false, instant_build: bool = false) -> bool:
 	if economy == null:
 		return false
 	var data = Structure.DATA.get(p_type, {})
@@ -41,13 +47,23 @@ func place_structure(p_type: int, position: Vector3, vein = null, p_team: int = 
 	struct.team = p_team
 	struct.placement = position
 	struct.position = position
+	var constructing: bool = not (free_placement or instant_build) and p_type != Structure.Type.FORGE
+	if constructing:
+		struct.begin_construction()
 	if world:
 		world.add_child(struct)
 	structures.append(struct)
 	if struct.has_signal("built"):
 		struct.built.emit()
 	structure_built.emit(struct, p_team)
+	if struct.get("under_construction") == true:
+		struct.construction_completed.connect(_on_construction_completed.bind(p_team))
+	else:
+		structure_completed.emit(struct, p_team)
 	return true
+
+func _on_construction_completed(p_struct, p_team: int) -> void:
+	structure_completed.emit(p_struct, p_team)
 
 # Returns {ok, reason, position, vein}. `position` is the resolved spot (a
 # drill snaps to the vein centre); `reason` is a short player-facing message.

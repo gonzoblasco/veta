@@ -102,6 +102,10 @@ func refresh_now() -> void:
 	time_label.text = time_text(reserve, rate)
 	status_label.text = status_text(reserve, economy.energy, mult)
 	var blocked: bool = reserve <= 0 or int(economy.energy) <= 0
+	if drill.under_construction:
+		# E9: a drill still being built does not extract; say so instead of a rate.
+		status_label.text = "en obra %d%%: aún no extrae" % int(round(drill.build_fraction() * 100.0))
+		blocked = false
 	status_label.add_theme_color_override("font_color", COLOR_DANGER if blocked else COLOR_LIMESTONE)
 
 # Seconds left as mm:ss, rounded up so a live vein never reads 00:00.

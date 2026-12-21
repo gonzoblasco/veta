@@ -12,7 +12,9 @@ primitivas y materiales planos en código: no hay assets externos.
 - **Estado:** P0 del corte E3 completo; E4 (niebla + minimapa), E5 (navegación),
   E6 (audio sintetizado) y E7 (menú, pausa y ajustes) implementados. E8 (panel
   de pozo y banco de medición) implementado; la medición está en
-  `docs/medidas/e8-bench.md`. Deuda conocida al final.
+  `docs/medidas/e8-bench.md`. E9 (colisión entre unidades, ficha de selección y obra
+  visible) implementado: `docs/E9-LEGIBILIDAD-Y-COLISION.md`, capturas en
+  `docs/capturas/e9-*.png`, bench en `docs/medidas/e9-bench-*`. Deuda conocida al final.
 - **Documentos:** `docs/E3-SLICE.md` (alcance), `docs/E4-FOG-MINIMAP.md` (niebla y
   minimapa), `docs/E5-NAVIGATION.md` (navegación), `docs/E6-AUDIO.md` (audio),
   `docs/E8-READABLE-DRILL-BASELINE.md` (panel de pozo y línea base medida),
@@ -161,11 +163,14 @@ verde. El runner tiene un guard: si el proceso termina antes de llegar a
 código 2 y sin línea SUMMARY (134 PASS parciales).
 
 Con el comando correcto y escritura en `user://` (fuera de un sandbox que la
-bloquee), la corrida completa sale con código 0 y `=== SUMMARY: 256 passed,
+bloquee), la corrida completa sale con código 0 y `=== SUMMARY: 343 passed,
 0 failed ===`. Bajo sandbox sin escritura en `user://`, los dos casos de ajustes
 fallan porque no pueden escribir `settings.cfg`.
 
-Suite headless con 256 casos: 216 de E3–E7 más 40 de E8. Los de E8 son la tasa
+Suite headless con 343 casos: 216 de E3–E7, 40 de E8 y 87 de E9 (19 de colisión y
+separación, 68 de ficha de selección y obra visible: tiempos 8/5/10/6 s, sin extraer ni dar red
+ni energía durante la obra, alertas `EN OBRA`/`CONSTRUCCIÓN COMPLETA`, pausa, ficha de
+unidad, grupo y estructura, oculta en pausa). Los de E8 son la tasa
 compartida del pozo (red, refinería, sin energía, veta vacía, tick de economía),
 la red por equipo (una repetidora o refinería enemiga no cambia la tasa de un
 pozo propio, y al revés),
