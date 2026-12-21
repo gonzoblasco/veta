@@ -95,6 +95,9 @@ func is_refinery() -> bool:
 func is_solar() -> bool:
     return type == Type.SOLAR
 
+func is_forge() -> bool:
+    return false
+
 func extraction_rate() -> float:
     var d = DATA.get(type, {})
     return d.get("extraction_rate", 0.0)

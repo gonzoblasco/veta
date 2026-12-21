@@ -34,6 +34,9 @@ func provides_network() -> bool:
 func is_alive() -> bool:
     return health > 0
 
+func is_forge() -> bool:
+    return true
+
 func take_damage(amount: int) -> void:
     if health <= 0:
         return

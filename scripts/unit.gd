@@ -21,6 +21,9 @@ var current_health: int = 0
 var attack_timer: float = 0.0
 var move_target: Vector3 = Vector3.ZERO
 var has_move_target: bool = false
+# An attack-move keeps scanning for targets while it advances; a plain move
+# still defends itself but does not chase.
+var attack_move: bool = false
 var attack_target: Node3D = null
 var _scan_timer: float = 0.0
 
@@ -94,9 +97,10 @@ func _move_towards(target_pos: Vector3, delta: float) -> void:
     else:
         global_position += dir.normalized() * travel
 
-func move_to(target_pos: Vector3) -> void:
+func move_to(target_pos: Vector3, p_attack_move: bool = false) -> void:
     move_target = target_pos
     has_move_target = true
+    attack_move = p_attack_move
 
 func take_damage(amount: int) -> void:
     if current_health <= 0:
@@ -152,6 +156,7 @@ func _build_visual() -> void:
     pick.collision_layer = 1
     pick.collision_mask = 0
     var shape := CollisionShape3D.new()
+    shape.name = "Shape"
     var box_shape := BoxShape3D.new()
     box_shape.size = size
     shape.shape = box_shape

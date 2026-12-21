@@ -10,6 +10,8 @@ const StructureScript = preload("res://scripts/structure.gd")
 const OreVeinScript = preload("res://scripts/ore_vein.gd")
 const ForgeScript = preload("res://scripts/forge.gd")
 const EnemyAIScript = preload("res://scripts/enemy_ai.gd")
+const CameraScript = preload("res://scripts/camera_controller.gd")
+const SelectionScript = preload("res://scripts/selection.gd")
 const TANK_SCENE = preload("res://units/tank.tscn")
 const EXPLORER_SCENE = preload("res://units/explorer.tscn")
 const MAIN_SCENE = preload("res://scenes/main.tscn")
@@ -26,6 +28,12 @@ func _ready() -> void:
     _test_enemy_forge_destruction_victory()
     _test_enemy_wave()
     _test_unit_movement()
+    _test_camera_zoom_and_limits()
+    _test_build_placement_validation()
+    _test_control_groups()
+    _test_unit_pick_collision()
+    _test_build_ui_placement_mode()
+    _test_hud_net_rates()
     print("=== SUMMARY: %d passed, %d failed ===" % [_passes, _failures])
     get_tree().paused = false
     await get_tree().process_frame
@@ -227,6 +235,165 @@ func _test_unit_movement() -> void:
     _assert(end_dist < start_dist, "unit moves closer to target on physics process")
     if is_instance_valid(mover):
         mover.free()
+
+# --- camera --------------------------------------------------------------
+
+func _test_camera_zoom_and_limits() -> void:
+    print("-- camera --")
+    var cam = CameraScript.new()
+    cam.map_limit = 56.0
+    add_child(cam)
+
+    cam.height = 500.0
+    _assert(is_equal_approx(cam.height, 90.0), "camera zoom clamps at 90 m")
+    cam.height = 1.0
+    _assert(is_equal_approx(cam.height, 25.0), "camera zoom clamps at 25 m")
+    cam.height = 60.0
+    _assert(is_equal_approx(cam.height, 60.0), "camera zoom accepts an in-range value")
+
+    # The camera sits `height` metres above its focus, so the view ray has the
+    # fixed tactical pitch.
+    _assert(absf(cam.global_position.y - cam.height) < 0.05, "camera height is the vertical distance to the focus")
+    var view_dir: Vector3 = (cam.focus - cam.global_position).normalized()
+    var pitch: float = rad_to_deg(asin(clampf(-view_dir.y, -1.0, 1.0)))
+    _assert(absf(pitch - 52.0) < 0.5, "camera keeps the 52 degree pitch")
+
+    cam.set_focus(Vector3(500, 0, -500))
+    _assert(is_equal_approx(cam.focus.x, 56.0) and is_equal_approx(cam.focus.z, -56.0), "camera focus clamps to the map limits")
+
+    cam.zoom_by(-40.0)
+    _assert(is_equal_approx(cam.height, 90.0), "wheel zoom out clamps at 90 m")
+    cam.zoom_by(40.0)
+    _assert(is_equal_approx(cam.height, 25.0), "wheel zoom in clamps at 25 m")
+
+    cam.queue_free()
+
+# --- building placement --------------------------------------------------
+
+func _test_build_placement_validation() -> void:
+    print("-- build placement --")
+    var economy = EconomyScript.new()
+    economy.ore = 300
+    economy.energy = 200
+    var manager = BuildManagerScript.new()
+    manager.economy = economy
+    add_child(manager)
+
+    var vein = OreVeinScript.new()
+    vein.reserve = 500
+    add_child(vein)
+    vein.global_position = Vector3(0, 0, 0)
+
+    var off_vein: Dictionary = manager.validate_placement(StructureScript.Type.DRILL, Vector3(30, 0, 30))
+    _assert(not off_vein["ok"], "drill placement off a vein is rejected")
+    _assert("veta" in String(off_vein["reason"]).to_lower(), "off-vein rejection explains the vein requirement")
+
+    var out_of_map: Dictionary = manager.validate_placement(StructureScript.Type.SOLAR, Vector3(80, 0, 0))
+    _assert(not out_of_map["ok"], "placement outside the map is rejected")
+
+    var on_vein: Dictionary = manager.validate_placement(StructureScript.Type.DRILL, Vector3(2, 0, 1))
+    _assert(on_vein["ok"], "drill placement on a vein is accepted")
+    _assert(on_vein["position"] == vein.global_position, "drill placement snaps to the vein centre")
+
+    var built: Dictionary = manager.place_structure_checked(StructureScript.Type.DRILL, Vector3(2, 0, 1), 0)
+    _assert(built["ok"], "checked placement builds the drill")
+    _assert(economy.ore == 250, "checked placement deducts the drill cost")
+
+    var duplicate: Dictionary = manager.validate_placement(StructureScript.Type.DRILL, Vector3(1, 0, 0))
+    _assert(not duplicate["ok"], "a second drill on the same vein is rejected")
+
+    economy.ore = 10
+    var poor: Dictionary = manager.validate_placement(StructureScript.Type.SOLAR, Vector3(12, 0, 12))
+    _assert(not poor["ok"], "unaffordable placement is rejected")
+    _assert("mena" in String(poor["reason"]).to_lower(), "unaffordable rejection states the ore cost")
+
+    var refused: Dictionary = manager.place_structure_checked(StructureScript.Type.SOLAR, Vector3(12, 0, 12), 0)
+    _assert(not refused["ok"] and economy.ore == 10, "refused placement does not spend ore")
+
+    for s in manager.structures:
+        if is_instance_valid(s):
+            s.free()
+    manager.free()
+    economy.free()
+    if is_instance_valid(vein):
+        vein.free()
+
+# --- control groups ------------------------------------------------------
+
+func _test_control_groups() -> void:
+    print("-- control groups --")
+    var first = EXPLORER_SCENE.instantiate()
+    var second = EXPLORER_SCENE.instantiate()
+    add_child(first)
+    add_child(second)
+
+    var selector = SelectionScript.new()
+    add_child(selector)
+    selector._set_selection([first, second])
+    selector.assign_group(2)
+    selector._set_selection([])
+    _assert(selector.selected_units.is_empty(), "selection clears before group recall")
+
+    selector.recall_group(2)
+    _assert(selector.selected_units.size() == 2, "Ctrl+2 group recalls both units")
+
+    second.current_health = 0
+    selector.recall_group(2)
+    _assert(selector.selected_units.size() == 1 and selector.selected_units[0] == first, "dead units drop out of a control group")
+
+    selector._set_selection([])
+    selector.queue_free()
+    if is_instance_valid(first):
+        first.free()
+    if is_instance_valid(second):
+        second.free()
+
+# --- pickable units -------------------------------------------------------
+
+func _test_unit_pick_collision() -> void:
+    print("-- unit picking --")
+    var unit = EXPLORER_SCENE.instantiate()
+    add_child(unit)
+    var pick = unit.get_node_or_null("Pick")
+    _assert(pick is StaticBody3D, "unit has a pickable StaticBody3D")
+    _assert(pick != null and pick.collision_layer == 1, "unit pick body is on the cursor layer")
+    var shape = pick.get_node_or_null("Shape")
+    _assert(shape is CollisionShape3D and shape.shape is BoxShape3D, "unit pick body carries a box shape")
+    if is_instance_valid(unit):
+        unit.free()
+
+# --- HUD / build menu -----------------------------------------------------
+
+func _test_build_ui_placement_mode() -> void:
+    print("-- build menu --")
+    var main = MAIN_SCENE.instantiate()
+    add_child(main)
+
+    _assert(main._build_buttons.size() == 4, "build menu exposes drill, relay, refinery and solar")
+    main._on_build_pressed(StructureScript.Type.SOLAR)
+    _assert(main._placing_type == StructureScript.Type.SOLAR, "build button enters placement mode")
+    _assert(main._ghost != null and is_instance_valid(main._ghost), "placement mode creates a ghost preview")
+    _assert(main.selection != null and not main.selection.input_enabled, "selection is paused while placing")
+
+    main._cancel_placement()
+    _assert(main._placing_type == -1, "cancel leaves placement mode")
+    _assert(main._ghost == null, "cancel removes the ghost preview")
+    _assert(main.selection.input_enabled, "selection resumes after cancel")
+
+    main.queue_free()
+
+func _test_hud_net_rates() -> void:
+    print("-- hud rates --")
+    var main = MAIN_SCENE.instantiate()
+    add_child(main)
+    main._refresh_hud()
+    var rates: Dictionary = main._compute_rates()
+    _assert(is_equal_approx(rates["ore"], 10.0), "HUD ore rate is the true drill output")
+    _assert(is_equal_approx(rates["energy"], 5.0), "HUD energy rate nets forge output against drill draw")
+    _assert("MENA" in main._hud_ore.text and "+10.0/s" in main._hud_ore.text, "HUD ore line shows amount and net rate")
+    _assert("ENERGIA" in main._hud_energy.text and "+5.0/s" in main._hud_energy.text, "HUD energy line shows amount and net rate")
+    _assert("OLEADA" in main._hud_wave.text, "HUD shows the wave countdown")
+    main.queue_free()
 
 # --- helpers -------------------------------------------------------------
 
