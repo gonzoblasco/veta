@@ -20,6 +20,8 @@ const MinimapScript = preload("res://scripts/minimap.gd")
 const NavigationScript = preload("res://scripts/navigation.gd")
 const SettingsPanelScript = preload("res://scripts/settings_panel.gd")
 const AudioManagerScript = preload("res://scripts/audio_manager.gd")
+const DrillPanelScript = preload("res://scripts/drill_panel.gd")
+const SelectionCardScript = preload("res://scripts/selection_card.gd")
 const TANK_SCENE = preload("res://units/tank.tscn")
 const EXPLORER_SCENE = preload("res://units/explorer.tscn")
 const MAIN_SCENE = preload("res://scenes/main.tscn")
@@ -57,6 +59,7 @@ func _ready() -> void:
     _test_drill_rate_shared()
     _test_extraction_team_network()
     await _test_drill_panel()
+    await _test_drill_panel_layout()
     await _test_selection_structures()
     _test_construction_rules()
     await _test_construction_world()
@@ -581,10 +584,11 @@ func _test_drill_panel() -> void:
     vein.extraction_rate = 2.0
     panel.refresh_now()
     vein.reserve = 300
-    panel._process(0.25)
-    _assert(panel.reserve_label.text == "600", "the panel holds its values between 2 Hz refreshes")
-    panel._process(0.3)
-    _assert(panel.reserve_label.text == "300", "the panel refreshes after 0.5 s (2 Hz)")
+    panel._process(0.1)
+    _assert(panel.reserve_label.text == "600", "the panel holds its values between 5 Hz refreshes")
+    panel._process(0.15)
+    _assert(panel.reserve_label.text == "300", "the panel refreshes after 0.2 s (5 Hz)")
+    _assert(is_equal_approx(DrillPanelScript.REFRESH_INTERVAL, SelectionCardScript.REFRESH_INTERVAL), "the drill panel and the selection card refresh at the same rate")
 
     main.pause_game()
     _assert(not panel.is_visible_in_tree(), "pause hides the drill panel")
@@ -594,6 +598,39 @@ func _test_drill_panel() -> void:
     main.selection.select_units([])
     _assert(not panel.visible, "deselecting hides the drill panel")
     main.queue_free()
+    await get_tree().process_frame
+
+func _test_drill_panel_layout() -> void:
+    print("-- drill panel layout --")
+    var panel = DrillPanelScript.new()
+    add_child(panel)
+    await get_tree().process_frame
+    # The panel starts hidden and containers do not sort hidden children: show it, as selecting a drill does.
+    panel.visible = true
+    # Worst values the panel can show: a two-digit rate (refinery x1.5 gives 15.0) and a reserve of 1200.
+    panel.reserve_label.text = "1200"
+    panel.rate_label.text = "15.0 mena/s"
+    panel.time_label.text = "02:00"
+    await get_tree().process_frame
+    await get_tree().process_frame
+
+    # Walk the whole subtree: the columns sit inside a GridContainer, not directly under the panel.
+    var rects: Dictionary = {}
+    var pending: Array = [panel]
+    while not pending.is_empty():
+        var node = pending.pop_back()
+        for child in node.get_children():
+            pending.append(child)
+        if node is Label and node.text != "":
+            rects[node.text] = Rect2(node.get_global_position() - panel.get_global_position(), node.get_combined_minimum_size())
+    _assert(rects.has("15.0 mena/s") and rects["15.0 mena/s"].size.x > 60.0, "the layout measures the rate text (guard against an empty measurement)")
+    var names: Array = rects.keys()
+    for i in range(names.size()):
+        var rect: Rect2 = rects[names[i]]
+        _assert(rect.end.x <= DrillPanelScript.PANEL_SIZE.x, "'%s' stays inside the panel width" % names[i])
+        for j in range(i + 1, names.size()):
+            _assert(not rect.intersects(rects[names[j]]), "'%s' does not overlap '%s'" % [names[i], names[j]])
+    panel.queue_free()
     await get_tree().process_frame
 
 func _test_selection_structures() -> void:

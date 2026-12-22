@@ -5,12 +5,13 @@ class_name DrillPanel
 # E8 drill panel (G09, G15): shown only while an own drill is selected. It reads
 # reserve, the real extraction rate and the depletion time. The rate comes from
 # Structure.net_extraction_rate, the same function the economy tick uses, so the
-# panel cannot disagree with the economy. It refreshes at 2 Hz. The HUD layer
-# that owns this panel is hidden in pause and menus, so the panel hides there too.
+# panel cannot disagree with the economy. It refreshes at 5 Hz, the same cadence as
+# the selection card, so both show the same percentages. The HUD layer that owns
+# this panel is hidden in pause and menus, so the panel hides there too.
 
 const StructureScript = preload("res://scripts/structure.gd")
 
-const REFRESH_INTERVAL := 0.5
+const REFRESH_INTERVAL := 0.2
 const PANEL_SIZE := Vector2(396, 118)
 const COLOR_HELIX := Color("#D9A21B")
 const COLOR_LIMESTONE := Color("#C9B79A")
@@ -41,24 +42,41 @@ func _ready() -> void:
 	add_theme_stylebox_override("panel", style)
 
 	_make_label(Vector2(14, 8), 13, COLOR_LIMESTONE).text = "POZO"
-	_make_label(Vector2(14, 26), 13, COLOR_LIMESTONE).text = "RESERVA"
-	_make_label(Vector2(150, 26), 13, COLOR_LIMESTONE).text = "TASA"
-	_make_label(Vector2(270, 26), 13, COLOR_LIMESTONE).text = "AGOTA EN"
-	reserve_label = _make_label(Vector2(14, 44), 22, COLOR_HELIX)
-	rate_label = _make_label(Vector2(150, 44), 22, COLOR_CERAMIC)
-	time_label = _make_label(Vector2(270, 44), 22, COLOR_CERAMIC)
+	# The three columns live in a GridContainer, not at fixed x positions: each
+	# column is as wide as its widest text, so a two-digit rate pushes the next
+	# column right instead of overlapping it.
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.position = Vector2(14, 26)
+	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grid.add_theme_constant_override("h_separation", 24)
+	add_child(grid)
+	for header in ["RESERVA", "TASA", "AGOTA EN"]:
+		var title := _new_label(13, COLOR_LIMESTONE)
+		title.text = header
+		grid.add_child(title)
+	reserve_label = _new_label(22, COLOR_HELIX)
+	rate_label = _new_label(22, COLOR_CERAMIC)
+	time_label = _new_label(22, COLOR_CERAMIC)
+	grid.add_child(reserve_label)
+	grid.add_child(rate_label)
+	grid.add_child(time_label)
 	status_label = _make_label(Vector2(14, 88), 14, COLOR_LIMESTONE)
 	visible = false
 
 func _make_label(pos: Vector2, font_size: int, color: Color) -> Label:
-	var label := Label.new()
+	var label := _new_label(font_size, color)
 	label.position = pos
+	add_child(label)
+	return label
+
+func _new_label(font_size: int, color: Color) -> Label:
+	var label := Label.new()
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_theme_font_size_override("font_size", font_size)
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_color_override("font_outline_color", COLOR_BASALT)
 	label.add_theme_constant_override("outline_size", 4)
-	add_child(label)
 	return label
 
 # The panel reads the economy and the structure list of the player's base.
@@ -67,7 +85,7 @@ func bind(p_build_manager, p_economy) -> void:
 	economy = p_economy
 
 # Shows the panel for an own drill, hides it for anything else or for null.
-# Re-selecting the same drill keeps the refresh timer running, so the 2 Hz
+# Re-selecting the same drill keeps the refresh timer running, so the 5 Hz
 # cadence is not reset by the HUD's own sync.
 func show_drill(p_drill) -> void:
 	var target = null

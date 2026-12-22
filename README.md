@@ -121,7 +121,7 @@ ni cambia a cámara de héroe. El foco se limita al mapa y el zoom nunca sale de
   hasta agotarla (`mm:ss`). La tasa sale de `Structure.net_extraction_rate`, la
   misma función que usa el tick de economía. Sin energía la tasa es 0, el tiempo
   es `—` y el panel dice por qué; con la veta vacía dice `agotada`. Se refresca a
-  2 Hz y se oculta sin pozo seleccionado, en la pausa y en los menús. Seleccionar
+  5 Hz y se oculta sin pozo seleccionado, en la pausa y en los menús. Seleccionar
   una estructura es solo un clic: no hay caja ni órdenes para estructuras, y un
   clic derecho sobre un pozo manda la orden al suelo bajo el cursor.
 - **Minimapa** (`scripts/minimap.gd`): panel de 220×220 abajo a la derecha, sobre
@@ -163,7 +163,7 @@ verde. El runner tiene un guard: si el proceso termina antes de llegar a
 código 2 y sin línea SUMMARY (134 PASS parciales).
 
 Con el comando correcto y escritura en `user://` (fuera de un sandbox que la
-bloquee), la corrida completa sale con código 0 y `=== SUMMARY: 343 passed,
+bloquee), la corrida completa sale con código 0 y `=== SUMMARY: 373 passed,
 0 failed ===`. Bajo sandbox sin escritura en `user://`, los dos casos de ajustes
 fallan porque no pueden escribir `settings.cfg`.
 
@@ -175,7 +175,7 @@ compartida del pozo (red, refinería, sin energía, veta vacía, tick de econom�
 la red por equipo (una repetidora o refinería enemiga no cambia la tasa de un
 pozo propio, y al revés),
 el panel de pozo (reserva, tasa, `05:00` con 600 a 2,0/s, refinería, sin energía,
-fuera de red, `agotada`, refresco a 2 Hz, pausa y deselección) y la selección de
+fuera de red, `agotada`, refresco a 5 Hz, pausa y deselección) y la selección de
 estructuras propias por clic (las unidades siguen igual; un clic derecho sobre el
 pozo da la orden al suelo). Los de E3–E7 cubren economía, extracción y
 agotamiento, costos,
